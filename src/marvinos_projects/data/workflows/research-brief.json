@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "id": "research-brief",
+  "name": "Research brief",
+  "description": "Research a topic on the web and write a short brief.",
+  "inputs": {
+    "topic": {
+      "type": "string",
+      "title": "Topic"
+    },
+    "focus": {
+      "type": "string",
+      "title": "What to focus on",
+      "default": "the main facts"
+    }
+  },
+  "steps": [
+    {
+      "id": "research",
+      "title": "Gather sources",
+      "action": "web.research",
+      "params": {
+        "query": "${inputs.topic}",
+        "max_pages": 4
+      },
+      "retry": {
+        "attempts": 2,
+        "delay": 10
+      }
+    },
+    {
+      "id": "write",
+      "title": "Write the brief",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Write a research brief about ${inputs.topic}, focusing on ${inputs.focus}. Use Markdown headings for Summary, Key findings, and Open questions. Mention which sources support each finding.",
+        "context": "${steps.research.text}"
+      }
+    },
+    {
+      "id": "check",
+      "title": "Review the brief",
+      "action": "review",
+      "params": {
+        "message": "Save this brief?",
+        "show": "${steps.write.text}"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Save the brief",
+      "action": "note",
+      "params": {
+        "title": "Brief: ${inputs.topic}",
+        "text": "${steps.check.text}",
+        "folder": "research"
+      }
+    }
+  ]
+}

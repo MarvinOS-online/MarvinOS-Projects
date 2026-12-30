@@ -54,7 +54,10 @@ def validate(v, s, path="", *, partial=None, depth=0):
             out.append(err(path, f"is longer than {s['maxLength']} characters"))
         if "pattern" in s:
             try:
-                if not re.search(s["pattern"], v):
+                pat = s["pattern"]
+                if pat.endswith("$") and not pat.endswith("\\$"):
+                    pat = pat[:-1] + r"\Z"
+                if not re.search(pat, v):
                     out.append(err(path, "has an invalid format"))
             except re.error:
                 pass

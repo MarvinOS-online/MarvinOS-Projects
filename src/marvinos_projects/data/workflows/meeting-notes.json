@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "meeting-notes",
+  "name": "Meeting notes",
+  "description": "Turn a recording into notes with decisions and action items.",
+  "inputs": {
+    "recording": {
+      "type": "file",
+      "title": "Recording"
+    },
+    "title": {
+      "type": "string",
+      "title": "Meeting title",
+      "default": "Meeting notes"
+    }
+  },
+  "steps": [
+    {
+      "id": "listen",
+      "title": "Transcribe",
+      "action": "speech.transcribe",
+      "params": {
+        "file": "${inputs.recording}"
+      }
+    },
+    {
+      "id": "transcript",
+      "title": "Keep the transcript",
+      "action": "note",
+      "params": {
+        "title": "Transcript: ${inputs.title}",
+        "text": "${steps.listen.text}"
+      },
+      "output_subfolder": "transcripts"
+    },
+    {
+      "id": "summarize",
+      "title": "Summarize",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Write meeting notes from the transcript. Use the headings '## Summary', '## Decisions', and '## Action items'. Include owners and dates only when they were said.",
+        "context": "${steps.listen.text}"
+      }
+    },
+    {
+      "id": "check",
+      "title": "Review the notes",
+      "action": "review",
+      "params": {
+        "message": "Do these notes look right?",
+        "show": "${steps.summarize.text}"
+      }
+    },
+    {
+      "id": "doc",
+      "title": "Save as a document",
+      "action": "office.document_from_text",
+      "params": {
+        "title": "${inputs.title}",
+        "text": "${steps.check.text}"
+      }
+    }
+  ]
+}

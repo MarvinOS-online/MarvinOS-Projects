@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "id": "project-digest",
+  "name": "Project digest",
+  "description": "Summarize what the project already contains on a subject.",
+  "inputs": {
+    "subject": {
+      "type": "string",
+      "title": "Subject"
+    }
+  },
+  "steps": [
+    {
+      "id": "find",
+      "title": "Find files",
+      "action": "files.search",
+      "params": {
+        "query": "${inputs.subject}",
+        "limit": 5
+      }
+    },
+    {
+      "id": "each",
+      "title": "Read each file",
+      "action": "for_each",
+      "params": {
+        "items": "${steps.find.files}",
+        "max_items": 5
+      },
+      "steps": [
+        {
+          "id": "read",
+          "title": "Read",
+          "action": "files.read",
+          "params": {
+            "file": "${item}",
+            "max_chars": 3000
+          },
+          "on_failure": "continue"
+        }
+      ]
+    },
+    {
+      "id": "digest",
+      "title": "Write the digest",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Summarize what these files say about ${inputs.subject}.",
+        "context": "${steps.each.texts}"
+      },
+      "if": {
+        "left": "${steps.each.texts}",
+        "op": "not_empty"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Save the digest",
+      "action": "note",
+      "params": {
+        "title": "Digest: ${inputs.subject}",
+        "text": "${steps.digest.text}"
+      }
+    }
+  ]
+}

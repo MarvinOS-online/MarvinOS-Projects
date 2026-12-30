@@ -38,14 +38,14 @@ def load_json(arg):
         raise ProjectsError(400, f"Could not read JSON: {exc}") from None
 
 
-def kv(pairs):
+def kv(pairs, strings=()):
     d = {}
     for pair in pairs or []:
         if "=" not in pair:
             raise ProjectsError(400, f"Expected key=value, got '{pair}'")
         k, v = pair.split("=", 1)
         try:
-            val = json.loads(v)
+            val = v if k in strings else json.loads(v)
         except ValueError:
             val = v
         d[k] = val
@@ -331,7 +331,12 @@ def finish(cli, r, wait):
          arg("--allow-web", action="store_true"), arg("--consent", action="store_true"),
          arg("--no-wait", action="store_true"), project=True)
 def _(cli, a):
-    params = {**load_json(a.params_json), **kv(a.params)}
+    strings = set()
+    if a.params:
+        for x in cli.c.get("/actions")["actions"]:
+            if x["id"] == a.action:
+                strings = {k for k, v in x["input_schema"].get("properties", {}).items() if v.get("type") == "string"}
+    params = {**load_json(a.params_json), **kv(a.params, strings)}
     r = cli.c.post(cli.P(a, f"/actions/{a.action}"), {"params": params, "output_name": a.name,
                    "output_subfolder": a.subfolder, "web_confirmed": a.allow_web, "consent": a.consent})
     return finish(cli, r, not a.no_wait)
@@ -354,6 +359,164 @@ def _(cli, a):
 @command("run-show", "Show a run", arg("id"), arg("--wait", action="store_true"))
 def _(cli, a):
     cli.show(wait_run(cli, a.id) if a.wait else cli.c.get(f"/runs/{a.id}"), show_run)
+
+
+# ---------- workflows ----------
+def text_inputs(wf):
+    ins = wf.get("inputs") if isinstance(wf, dict) else None
+    return {k for k, d in (ins or {}).items() if isinstance(d, dict) and d.get("type") in ("string", "text", "file")}
+
+
+def show_plan(d):
+    for i, s in enumerate(d["plan"], 1):
+        bits = [f"after {', '.join(s['depends_on'])}" if s["depends_on"] else "",
+                f"up to {s['repeat']}x" if s.get("repeat", 1) > 1 else "",
+                "if condition holds" if s.get("conditional") else "",
+                f"needs {s['needs_approval']}" if s["needs_approval"] else "",
+                f"-> {s['destination']}/" if s["destination"] else ""]
+        out(f"{i:2}. {s['step']}: {s['title']} ({s['action']})  " + "  ".join(b for b in bits if b))
+    for w in d["warnings"]:
+        out(f"warning: {w['path']}: {w['message']}")
+    for e in d["errors"]:
+        out(f"error: {e['path']}: {e['message']}")
+    out("Ready to run." if d["valid"] else "This workflow cannot run yet.")
+
+
+def show_wf(e):
+    out(f"{e['id']}  {e['workflow']['name']}" + ("" if e["approved"] else "  [needs review]"))
+
+
+@command("workflows", "List workflows", project=True)
+def _(cli, a):
+    def f(d):
+        if not d["workflows"]:
+            out("No workflows. See 'marvinos-projects library'.")
+        for w in d["workflows"]:
+            tags = (f"  (from {w['source_name']})" if w["inherited"] else "") + \
+                   (f"  [invalid: {w['error']}]" if w.get("error") else "" if w["approved"] else "  [needs review]")
+            out(f"{w['id']:24} {w['name']}{tags}")
+    cli.show(cli.c.get(cli.P(a, "/workflows")), f)
+
+
+@command("workflow", "Show a workflow", arg("id"), project=True)
+def _(cli, a):
+    cli.show(cli.c.get(cli.P(a, f"/workflows/{a.id}")), lambda e: out(dumps(e["workflow"], True).rstrip()))
+
+
+@command("workflow-add", "Add a workflow from a template or a file", arg("source", help="template id or JSON file"),
+         project=True)
+def _(cli, a):
+    body = {"workflow": load_json(a.source)} if os.path.isfile(a.source) or a.source == "-" else {"template": a.source}
+    cli.show(cli.c.post(cli.P(a, "/workflows"), body), show_wf)
+
+
+@command("workflow-save", "Replace a workflow with the contents of a file", arg("file"), project=True)
+def _(cli, a):
+    wf = load_json(a.file)
+    if not isinstance(wf, dict) or not wf.get("id"):
+        raise ProjectsError(400, "The workflow needs an id")
+    cli.show(cli.c.call("PUT", cli.P(a, f"/workflows/{wf['id']}"), {"workflow": wf}), show_wf)
+
+
+@command("workflow-import", "Import a workflow for review", arg("file"), project=True)
+def _(cli, a):
+    cli.show(cli.c.post(cli.P(a, "/workflows/import"), {"workflow": load_json(a.file)}), show_wf)
+
+
+@command("workflow-approve", "Review and approve a workflow", arg("id"), arg("--yes", action="store_true"), project=True)
+def _(cli, a):
+    path = cli.P(a, f"/workflows/{a.id}")
+    e = cli.c.get(path)
+    if not a.yes:
+        if cli.as_json or not sys.stdin.isatty():
+            raise ProjectsError(428, "Look at the workflow, then approve it with --yes")
+        out(dumps(e["workflow"], True))
+        if input("Approve this workflow? [y/N] ").strip().lower() != "y":
+            return 1
+    cli.show(cli.c.post(path + "/approve", {"hash": e["hash"]}), show_wf)
+
+
+@command("workflow-rm", "Remove a workflow", arg("id"), project=True)
+def _(cli, a):
+    cli.show(cli.c.call("DELETE", cli.P(a, f"/workflows/{a.id}")), lambda d: out(f"Removed {d['removed']}"))
+
+
+@command("plan", "Check a workflow and show its plan without running it", arg("id"),
+         arg("inputs", nargs="*", metavar="KEY=VALUE"), project=True)
+def _(cli, a):
+    base = cli.P(a)
+    wf = load_json(a.id) if os.path.isfile(a.id) else cli.c.get(f"{base}/workflows/{a.id}")["workflow"]
+    body = {"workflow": wf}
+    if a.inputs:
+        body["inputs"] = kv(a.inputs, text_inputs(wf))
+    d = cli.show(cli.c.post(base + "/workflows/validate", body), show_plan)
+    return 0 if d["valid"] else 1
+
+
+@command("library", "List workflow templates, or save/remove one", arg("op", nargs="?", choices=["list", "show", "save", "rm"], default="list"),
+         arg("arg", nargs="?"), arg("--imported", action="store_true"))
+def _(cli, a):
+    if a.op == "list":
+        return cli.show(cli.c.get("/library"), lambda d: [out(f"{t['id']:24} {t['name']}: {t['description']}")
+                                                          for t in d["templates"]]) and 0
+    if not a.arg:
+        raise ProjectsError(400, "Name a template or file")
+    if a.op == "show":
+        cli.show(cli.c.get(f"/library/{a.arg}"), lambda e: out(dumps(e["workflow"], True).rstrip()))
+    elif a.op == "rm":
+        cli.show(cli.c.call("DELETE", f"/library/{a.arg}"), lambda d: out("Removed"))
+    else:
+        wf = load_json(a.arg)
+        cli.show(cli.c.call("PUT", f"/library/{wf.get('id', '')}", {"workflow": wf, "imported": a.imported}), show_wf)
+
+
+@command("run", "Run a workflow", arg("id"), arg("inputs", nargs="*", metavar="KEY=VALUE"),
+         arg("--allow-web", action="store_true"), arg("--consent", action="store_true"),
+         arg("--no-wait", action="store_true"), project=True)
+def _(cli, a):
+    base = cli.P(a)
+    wf = cli.c.get(f"{base}/workflows/{a.id}")["workflow"]
+    r = cli.c.post(base + "/runs", {"workflow_id": a.id, "inputs": kv(a.inputs, text_inputs(wf)), "origin": "cli",
+                                       "web_confirmed": a.allow_web, "consent": a.consent})
+    return finish(cli, r, not a.no_wait)
+
+
+def _waiting(cli, rid, state, step):
+    if step:
+        return step
+    for s in cli.c.get(f"/runs/{rid}")["steps"]:
+        if s["state"] == state:
+            return s["id"]
+    raise ProjectsError(409, "No step is waiting for that")
+
+
+for _verb in ("approve", "reject"):
+    def _mk(verb):
+        def fn(cli, a):
+            body = {"step": _waiting(cli, a.id, "waiting_review", a.step), "decision": verb}
+            if getattr(a, "choice", None) is not None:
+                body["choice"] = a.choice
+            return finish(cli, cli.c.post(f"/runs/{a.id}/review", body), not a.no_wait)
+        return fn
+    command(_verb, f"{_verb.title()} a waiting step", arg("id"), arg("--step"),
+            *([arg("--choice", type=int)] if _verb == "approve" else []), arg("--no-wait", action="store_true"))(_mk(_verb))
+
+
+@command("cancel", "Cancel a run", arg("id"))
+def _(cli, a):
+    cli.show(cli.c.post(f"/runs/{a.id}/cancel"), show_run)
+
+
+@command("retry", "Retry a run from the failed step", arg("id"), arg("--no-wait", action="store_true"))
+def _(cli, a):
+    return finish(cli, cli.c.post(f"/runs/{a.id}/retry"), not a.no_wait)
+
+
+@command("resume", "Resume an interrupted run", arg("id"), arg("decision", nargs="?", choices=["retry", "skip"]),
+         arg("--step"), arg("--no-wait", action="store_true"))
+def _(cli, a):
+    body = {k: v for k, v in (("decision", a.decision), ("step", a.step)) if v}
+    return finish(cli, cli.c.post(f"/runs/{a.id}/resume", body), not a.no_wait)
 
 
 @command("watch", "Print change events")

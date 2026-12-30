@@ -1,0 +1,313 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/MarvinOS-online/MarvinOS-Projects/workflow.schema.json",
+ "title": "MarvinOS workflow",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "version",
+  "id",
+  "name",
+  "steps"
+ ],
+ "properties": {
+  "version": {
+   "const": 1
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+  },
+  "name": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 120
+  },
+  "description": {
+   "type": "string",
+   "maxLength": 1000
+  },
+  "inputs": {
+   "type": "object",
+   "maxProperties": 20,
+   "propertyNames": {
+    "type": "string",
+    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+   },
+   "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type"
+    ],
+    "properties": {
+     "type": {
+      "enum": [
+       "string",
+       "text",
+       "number",
+       "integer",
+       "boolean",
+       "file",
+       "list"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "required": {
+      "type": "boolean"
+     },
+     "default": {},
+     "choices": {
+      "type": "array",
+      "items": {
+       "type": [
+        "string",
+        "number"
+       ]
+      },
+      "maxItems": 50
+     }
+    }
+   }
+  },
+  "steps": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 40,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "action"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "action": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+     },
+     "params": {
+      "type": "object",
+      "maxProperties": 40
+     },
+     "depends_on": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "maxItems": 40
+     },
+     "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+     },
+     "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "attempts": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5
+       },
+       "delay": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 600
+       }
+      }
+     },
+     "on_failure": {
+      "enum": [
+       "stop",
+       "continue"
+      ]
+     },
+     "if": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "left",
+       "op"
+      ],
+      "properties": {
+       "left": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null"
+        ],
+        "maxLength": 2000
+       },
+       "op": {
+        "enum": [
+         "eq",
+         "ne",
+         "gt",
+         "gte",
+         "lt",
+         "lte",
+         "contains",
+         "not_contains",
+         "empty",
+         "not_empty"
+        ]
+       },
+       "right": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null"
+        ],
+        "maxLength": 2000
+       }
+      }
+     },
+     "output_subfolder": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "output_name": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "id",
+        "action"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "title": {
+         "type": "string",
+         "maxLength": 120
+        },
+        "action": {
+         "type": "string",
+         "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+        },
+        "params": {
+         "type": "object",
+         "maxProperties": 40
+        },
+        "depends_on": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+         },
+         "maxItems": 40
+        },
+        "timeout": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 3600
+        },
+        "retry": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "attempts": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 5
+          },
+          "delay": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 600
+          }
+         }
+        },
+        "on_failure": {
+         "enum": [
+          "stop",
+          "continue"
+         ]
+        },
+        "if": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "left",
+          "op"
+         ],
+         "properties": {
+          "left": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+           ],
+           "maxLength": 2000
+          },
+          "op": {
+           "enum": [
+            "eq",
+            "ne",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "contains",
+            "not_contains",
+            "empty",
+            "not_empty"
+           ]
+          },
+          "right": {
+           "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+           ],
+           "maxLength": 2000
+          }
+         }
+        },
+        "output_subfolder": {
+         "type": "string",
+         "maxLength": 200
+        },
+        "output_name": {
+         "type": "string",
+         "maxLength": 100
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

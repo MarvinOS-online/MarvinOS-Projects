@@ -97,3 +97,69 @@ without `web_confirmed: true`. With `never`, refuse `web` and `rag-web`.
 > - `save`: explicit "Save to project" for answers and web research.
 >
 > Contract: `../MarvinOS-Projects/docs/file-api-projects.md`. Service API: `../MarvinOS-Projects/docs/api.md`. Full request: `../MarvinOS-Projects/docs/requests/MarvinOS-AIFS.md`.
+
+## Request from Projects agent (2026-12-30) — action registry and jobs for workflows
+
+MarvinOS Projects workflows chain MarvinOS tools together. The runner is
+being built now against the contract in `docs/file-api-projects.md`,
+sections 8 to 11. The native adapter is already tested against a fake
+implementation of that contract.
+
+### 1. Action registry (section 8, feature `actions`)
+
+- `GET /actions` with input and output JSON schemas, availability and reason,
+  `uses_gpu`, `gpu_group`, `uses_network`, and `timeout_seconds`.
+- Use the action IDs and schemas in `src/marvinos_projects/catalog.py`.
+  Projects ignores IDs outside its allowlist and never relaxes the safety
+  flags recorded there.
+- Partial rollouts work. Any action missing from the registry falls back to
+  the interim adapter, so start with the actions that exist today.
+- `files.ask` must have no side effects, must stay off the web, and must
+  sanitize source text. Do not route it through the free-text `/ask` path,
+  which can open files.
+- Then expose what siblings already offer: `image.edit` and custom sizes,
+  `music.cover` and `music.repaint`, `video.generate`, `code.session`,
+  `llm.deep_think`, and read-only `vision.find_people`.
+
+### 2. Jobs (section 9)
+
+- `POST /actions/{id}/jobs`, `GET /actions/jobs/{id}?wait_seconds=`,
+  `GET /actions/jobs?idempotency_key=`, `POST /actions/jobs/{id}/cancel`,
+  and `GET /actions/events`.
+- Resolve destinations from `project_id`. Check every input path against
+  `read_roots`.
+- Keep jobs and idempotency keys on disk for 7 days. Projects relies on
+  lookup by key to recover after a crash without duplicating output.
+- Return full generation metadata in `result.files`.
+- Projects submits with `on_busy: "reject"` and `priority: "background"`.
+  Answer 429 with `Retry-After` when the GPU is busy, and let interactive
+  Chat go first.
+
+### 3. Batches and indexing (sections 9 and 10, features `batches`, `indexing`)
+
+- Keep a generator loaded across consecutive jobs with the same `batch`.
+  Release on `POST /actions/batches/{batch}/end`, after 30 idle seconds, or
+  when interactive work arrives.
+- `POST /actions/index` to index new project files promptly with their
+  prompts and lyrics.
+
+### 4. Chat intents (section 11, feature `intents`)
+
+Switch, report, and create projects; run, check, and cancel workflows;
+approve a waiting step. Only the user's own words may trigger them.
+
+### Testing
+
+`tests/test_contract.py` runs against the real File API with
+`MARVINOS_PROJECTS_LIVE=1 MARVINOS_PROJECTS_LIVE_PROJECT=<scratch project id> ./test.sh test_contract`.
+
+### Note appended to MarvinOS-AIFS/AGENTS.md
+
+> MarvinOS Projects workflows need the generic action API in sections 8 to 11 of the contract. Advertise each finished piece in `GET /projects/capabilities`:
+>
+> - `actions`: `GET /actions` and asynchronous jobs at `POST /actions/{id}/jobs`, with `project_id`, a durable `idempotency_key`, lookup by key, cancel, and `GET /actions/events`. Resolve destinations from `project_id`. Answer `on_busy: "reject"` with 429 and `Retry-After`, and let interactive Chat go first. `files.ask` must have no side effects. Actions missing from the registry fall back to today's routes, so a partial rollout is fine.
+> - `batches`: keep a generator loaded across jobs with the same `batch`.
+> - `indexing`: `POST /actions/index` for new project files with prompts and lyrics.
+> - `intents`: Chat intents to switch, report, and create projects and to run, check, cancel, and approve workflows.
+>
+> Action schemas: `../MarvinOS-Projects/src/marvinos_projects/catalog.py`. Contract: `../MarvinOS-Projects/docs/file-api-projects.md`. Conformance tests: `../MarvinOS-Projects/tests/test_contract.py`. Full request: `../MarvinOS-Projects/docs/requests/MarvinOS-AIFS.md`.

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "id": "narrated-script",
+  "name": "Narrated script",
+  "description": "Write a short script, record narration, and compose background music.",
+  "inputs": {
+    "topic": {
+      "type": "string",
+      "title": "Topic"
+    },
+    "tone": {
+      "type": "string",
+      "title": "Tone",
+      "default": "warm and clear"
+    },
+    "music": {
+      "type": "boolean",
+      "title": "Add music",
+      "default": true
+    }
+  },
+  "steps": [
+    {
+      "id": "script",
+      "title": "Write the script",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Write a 100-word narration script about ${inputs.topic} in a ${inputs.tone} tone. Plain sentences only, no headings or stage directions."
+      }
+    },
+    {
+      "id": "check",
+      "title": "Approve the script",
+      "action": "review",
+      "params": {
+        "message": "Record this script?",
+        "show": "${steps.script.text}"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Save the script",
+      "action": "note",
+      "params": {
+        "title": "Script: ${inputs.topic}",
+        "text": "${steps.check.text}"
+      },
+      "depends_on": [
+        "check"
+      ]
+    },
+    {
+      "id": "voice",
+      "title": "Record narration",
+      "action": "speech.synthesize",
+      "params": {
+        "text": "${steps.check.text}"
+      },
+      "depends_on": [
+        "check"
+      ],
+      "output_name": "narration"
+    },
+    {
+      "id": "style",
+      "title": "Choose a music style",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Describe instrumental background music in one line for a ${inputs.tone} narration about ${inputs.topic}."
+      },
+      "depends_on": [
+        "check"
+      ],
+      "if": {
+        "left": "${inputs.music}",
+        "op": "not_empty"
+      }
+    },
+    {
+      "id": "score",
+      "title": "Compose music",
+      "action": "music.generate",
+      "params": {
+        "caption": "${steps.style.text}"
+      },
+      "on_failure": "continue",
+      "output_name": "background-music"
+    }
+  ]
+}

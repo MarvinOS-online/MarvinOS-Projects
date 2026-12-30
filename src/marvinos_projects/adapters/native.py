@@ -61,15 +61,20 @@ class NativeAdapter(FileAPIAdapter):
                 break
             except BackendError as exc:
                 # The idempotency key makes resubmitting safe.
-                if not exc.unknown or attempt == 3:
+                if not exc.unknown:
                     raise
+                if attempt == 3:
+                    raise Unknown() from None
                 ctl.sleep(1 + attempt)
         return self._follow(d, ctl)
 
     def recover(self, job, ctl):
         if not self._is_native(job.action):
             return self.fallback.recover(job, ctl)
-        jobs = self.api.get("/actions/jobs", idempotency_key=job.key).get("jobs") or []
+        try:
+            jobs = self.api.get("/actions/jobs", idempotency_key=job.key).get("jobs") or []
+        except BackendError as exc:
+            raise BackendError(503, exc.detail) from None
         if not jobs:
             return None
         return self._follow(jobs[0], ctl)

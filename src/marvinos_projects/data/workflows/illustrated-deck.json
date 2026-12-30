@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "id": "illustrated-deck",
+  "name": "Illustrated slide deck",
+  "description": "Outline a talk, draw an image for each slide, and build a deck.",
+  "inputs": {
+    "topic": {
+      "type": "string",
+      "title": "Topic"
+    },
+    "audience": {
+      "type": "string",
+      "title": "Audience",
+      "default": "a general audience"
+    },
+    "slides": {
+      "type": "integer",
+      "title": "Number of slides",
+      "default": 4,
+      "choices": [
+        3,
+        4,
+        5,
+        6
+      ]
+    }
+  },
+  "steps": [
+    {
+      "id": "outline",
+      "title": "Outline the slides",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "List ${inputs.slides} slide titles with one key point each for a talk about ${inputs.topic} for ${inputs.audience}. Write each as 'Title: point'.",
+        "output": "list",
+        "max_items": "${inputs.slides}"
+      }
+    },
+    {
+      "id": "approve",
+      "title": "Approve the outline",
+      "action": "review",
+      "params": {
+        "message": "Use this outline?",
+        "show": "${steps.outline.items}"
+      }
+    },
+    {
+      "id": "each",
+      "title": "For each slide",
+      "action": "for_each",
+      "params": {
+        "items": "${steps.approve.value}",
+        "max_items": 6
+      },
+      "steps": [
+        {
+          "id": "picture",
+          "title": "Describe an image",
+          "action": "llm.generate",
+          "params": {
+            "prompt": "Write one sentence describing a simple illustration, with no text in it, for this slide: ${item}"
+          }
+        },
+        {
+          "id": "image",
+          "title": "Draw the image",
+          "action": "image.generate",
+          "params": {
+            "prompt": "${steps.picture.text}"
+          },
+          "output_subfolder": "slides"
+        }
+      ]
+    },
+    {
+      "id": "content",
+      "title": "Write the slides",
+      "action": "llm.generate",
+      "params": {
+        "prompt": "Write slides for ${inputs.audience} about ${inputs.topic}. Keep the same order and number of slides as the outline. Start each slide with '## Title' and add three short bullets.",
+        "context": "${steps.approve.text}"
+      },
+      "depends_on": [
+        "approve"
+      ]
+    },
+    {
+      "id": "deck",
+      "title": "Build the deck",
+      "action": "office.deck_from_text",
+      "params": {
+        "title": "${inputs.topic}",
+        "text": "${steps.content.text}",
+        "images": "${steps.each.files}"
+      }
+    }
+  ]
+}

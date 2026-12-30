@@ -184,17 +184,20 @@ and described in [`workflows.md`](workflows.md).
 | Route | Body |
 |---|---|
 | `GET /projects/workflow-schema` | JSON Schema |
-| `GET /projects/items/{id}/workflows` | Own and inherited workflows |
-| `GET /projects/items/{id}/workflows/{wid}` | `{workflow, source, approved, hash}` |
-| `PUT /projects/items/{id}/workflows/{wid}` | `{workflow, hash?}` saves and approves |
+| `GET /projects/items/{id}/workflows` | `{"workflows": [...]}`, own and inherited |
+| `POST /projects/items/{id}/workflows` | `{workflow}` or `{template}` creates one under a free id |
+| `GET /projects/items/{id}/workflows/{wid}` | `{id, workflow, source, source_name, inherited, approved, hash, input_schema}` |
+| `PUT /projects/items/{id}/workflows/{wid}` | `{workflow, hash?}` saves and approves. `hash: ""` requires that it is new |
 | `DELETE /projects/items/{id}/workflows/{wid}` | Moves the file to the project's history |
 | `POST /projects/items/{id}/workflows/validate` | `{workflow, inputs?}` dry run |
 | `POST /projects/items/{id}/workflows/import` | `{workflow}` saved unapproved |
 | `POST /projects/items/{id}/workflows/{wid}/approve` | `{hash}` |
-| `GET /projects/library` | Built-in and user templates |
+| `GET /projects/library` | `{"templates": [...]}` |
 | `GET /projects/library/{wid}` | One template |
 | `PUT /projects/library/{wid}` | `{workflow, imported?}` |
 | `DELETE /projects/library/{wid}` | Remove a user template |
+
+Saving accepts workflows whose actions are unavailable right now. Starting one does not.
 
 A dry run returns `{"valid": true, "errors": [], "warnings": [], "plan": [{"step": "...", "action": "...", "title": "...", "depends_on": [], "gpu_group": "text", "needs_approval": "", "destination": "Notes"}]}`.
 
@@ -202,13 +205,13 @@ A dry run returns `{"valid": true, "errors": [], "warnings": [], "plan": [{"step
 
 | Route | Body |
 |---|---|
-| `POST /projects/items/{id}/runs` | `{workflow_id, inputs?, origin?, web_confirmed?, consent?}` |
-| `GET /projects/runs?project_id=&state=&limit=` | Newest first |
+| `POST /projects/items/{id}/runs` | `{workflow_id, inputs?, origin?: "manual"|"chat"|"cli", web_confirmed?, consent?}` |
+| `GET /projects/runs?project_id=&state=&limit=` | `{"runs": [...]}`, newest first, without step details |
 | `GET /projects/runs/{rid}` | Run with steps and logs |
 | `POST /projects/runs/{rid}/cancel` | |
 | `POST /projects/runs/{rid}/retry` | Retry from the failed step |
 | `POST /projects/runs/{rid}/resume` | `{step?, decision?: "retry"|"skip"}` |
-| `POST /projects/runs/{rid}/review` | `{step, decision: "approve"|"reject", choice?}` |
+| `POST /projects/runs/{rid}/review` | `{step, decision: "approve"|"reject", choice?}` where `choice` is an index into `review.choices` |
 
 ```json
 {"id": "r_8c1f0a2b3c4d", "project_id": "p_…", "workflow_id": "research-brief",
@@ -224,7 +227,9 @@ A dry run returns `{"valid": true, "errors": [], "warnings": [], "plan": [{"step
 
 Run states: `queued`, `running`, `waiting_gpu`, `waiting_review`,
 `succeeded`, `failed`, `cancelled`, `interrupted`. Steps also use `pending`
-and `skipped`. `review.kind` is `review`, `web`, or `consent`.
+and `skipped`. Steps inside a `for_each` are named `<loop>.<index>.<step>`.
+`review.kind` is `review`, `web`, or `consent`. `review.files` is true when
+the choices or the shown value are files.
 
 ## Drafts
 

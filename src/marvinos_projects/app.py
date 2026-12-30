@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 
@@ -9,6 +10,7 @@ from . import API_VERSION, CONTRACT_VERSION, __version__, manifest as mf
 from .actions import Executor
 from .adapters import Selector
 from .db import DB
+from . import workflow as W
 from .errors import invalid
 from .files import Files, content_type
 from .runner import Runner
@@ -30,9 +32,23 @@ class App:
         self.files = Files(self.store)
         self.selector = Selector(cfg, self.store, self.files, adapter)
         self.executor = Executor(self.store, self.files, self.selector)
-        self.runner = Runner(self.store, self.executor)
+        self.workflows = W.Workflows(self.store, self.executor)
+        self.runner = Runner(self.store, self.executor, self.workflows)
+        self.runner.on_change.append(lambda r: self.mark_pending())
         self.router = Router()
         self._routes()
+        self._workflow_routes()
+        self.mark_pending()
+
+    def mark_pending(self):
+        """Leave a marker so the service starts at the next login while work remains."""
+        path = os.path.join(self.cfg.state_dir, "pending")
+        with self.runner.lock, contextlib.suppress(OSError):
+            want = self.busy()
+            if want and not os.path.exists(path):
+                os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+            elif not want and os.path.exists(path):
+                os.unlink(path)
 
     def busy(self):
         return self.runner.busy()
@@ -248,7 +264,7 @@ class App:
             if flag(req.query, "refresh"):
                 getattr(self.selector.get(), "invalidate", lambda: None)()
             reg = self.executor.registry()
-            return {"adapter": self.selector.get().name, "actions": list(reg.values())}
+            return {"adapter": self.selector.get().name, "actions": list(reg.values()) + list(W.BUILTINS.values())}
 
         @R("POST", P + "/actions/{action}")
         def act(req, pid, action):
@@ -265,3 +281,105 @@ class App:
         @R("GET", "/projects/runs/{rid}")
         def run(req, rid):
             return self.runner.get(rid)
+
+    def _workflow_routes(self):
+        R = self.router.route
+        wf, rn = self.workflows, self.runner
+        P = "/projects/items/{pid}"
+
+        @R("GET", "/projects/workflow-schema")
+        def wschema(req):
+            return W.SCHEMA
+
+        @R("GET", P + "/workflows")
+        def wlist(req, pid):
+            return wf.list(pid)
+
+        @R("POST", P + "/workflows")
+        def wnew(req, pid):
+            b = F(req.body, ("workflow", "template"))
+            if ("workflow" in b) == ("template" in b):
+                raise invalid("Give either workflow or template")
+            if "template" in b:
+                t = wf.lib_get(get_str(b, "template", required=True))
+                return Reply(wf.create(pid, t["workflow"]) if t["approved"] else wf.import_(pid, t["workflow"]), 201)
+            return Reply(wf.create(pid, get_dict(b, "workflow")), 201)
+
+        @R("POST", P + "/workflows/validate")
+        def wcheck(req, pid):
+            b = F(req.body, ("workflow", "inputs"), ("workflow",))
+            res = wf.check(pid, get_dict(b, "workflow"), get_dict(b, "inputs") if "inputs" in b else None)
+            res.pop("file_reviews", None)
+            return res
+
+        @R("POST", P + "/workflows/import")
+        def wimport(req, pid):
+            b = F(req.body, ("workflow",), ("workflow",))
+            return Reply(wf.import_(pid, get_dict(b, "workflow")), 201)
+
+        @R("GET", P + "/workflows/{wid}")
+        def wget(req, pid, wid):
+            return wf.get(pid, wid)
+
+        @R("PUT", P + "/workflows/{wid}")
+        def wput(req, pid, wid):
+            b = F(req.body, ("workflow", "hash"), ("workflow",))
+            return wf.save(pid, wid, get_dict(b, "workflow"), get_str(b, "hash"))
+
+        @R("DELETE", P + "/workflows/{wid}")
+        def wdel(req, pid, wid):
+            return wf.delete(pid, wid)
+
+        @R("POST", P + "/workflows/{wid}/approve")
+        def wok(req, pid, wid):
+            b = F(req.body, ("hash",), ("hash",))
+            return wf.approve(pid, wid, get_str(b, "hash", required=True))
+
+        @R("GET", "/projects/library")
+        def lib(req):
+            return wf.lib_list()
+
+        @R("GET", "/projects/library/{wid}")
+        def lget(req, wid):
+            return wf.lib_get(wid)
+
+        @R("PUT", "/projects/library/{wid}")
+        def lput(req, wid):
+            b = F(req.body, ("workflow", "imported"), ("workflow",))
+            return wf.lib_save(wid, get_dict(b, "workflow"), get_bool(b, "imported"))
+
+        @R("DELETE", "/projects/library/{wid}")
+        def ldel(req, wid):
+            return wf.lib_delete(wid)
+
+        @R("POST", P + "/runs")
+        def start(req, pid):
+            b = F(req.body, ("workflow_id", "inputs", "origin", "web_confirmed", "consent"), ("workflow_id",))
+            origin = get_str(b, "origin", "manual")
+            if req.peer_uid == 0 and req.headers.get("x-marvinos-projects-client") == "chat":
+                origin = "chat"
+            if origin not in ("manual", "chat", "cli"):
+                raise invalid("origin must be manual, chat, or cli")
+            return Reply(rn.start(pid, get_str(b, "workflow_id", required=True), get_dict(b, "inputs"), origin,
+                                  get_bool(b, "web_confirmed"), get_bool(b, "consent")), 202)
+
+        @R("POST", "/projects/runs/{rid}/cancel")
+        def cancel(req, rid):
+            F(req.body, ())
+            return rn.cancel(rid)
+
+        @R("POST", "/projects/runs/{rid}/retry")
+        def retry(req, rid):
+            F(req.body, ())
+            return rn.retry(rid)
+
+        @R("POST", "/projects/runs/{rid}/resume")
+        def resume(req, rid):
+            b = F(req.body, ("step", "decision"))
+            return rn.resume(rid, get_str(b, "step"), get_str(b, "decision"))
+
+        @R("POST", "/projects/runs/{rid}/review")
+        def review(req, rid):
+            b = F(req.body, ("step", "decision", "choice"), ("step", "decision"))
+            return rn.review(rid, get_str(b, "step", required=True), get_str(b, "decision", required=True),
+                             get_int(b, "choice", None, 0, 1000))

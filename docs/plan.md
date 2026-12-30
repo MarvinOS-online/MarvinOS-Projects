@@ -85,6 +85,15 @@ MarvinOS Projects decides what happens and where results go. AIFS carries it out
 15. **Dependencies.** A step without `depends_on` follows the step before it.
     A step with `depends_on` (possibly empty) follows only those steps and the
     steps it references.
+16. **Approval is tied to content.** The hash of each approved workflow is
+    kept in per-user state. Any workflow file that was imported, copied in, or
+    edited by hand must be reviewed before it runs. Triggers live only in
+    per-user state, so a workflow file cannot carry them.
+17. **Derived web searches ask first.** A web query built from an earlier
+    step's output waits for approval even when the policy is `allow`, so
+    project content is not sent out unseen.
+18. **Inputs from Chat and triggers are untrusted** and are sanitized like
+    file text.
 
 ### Interface evaluation
 
@@ -143,7 +152,7 @@ ones. A torn last line is ignored. Fields: `id`, `path`, `sha256`, `size`,
 
 | File | Contents |
 |---|---|
-| `state.db` | Project index, active project, events, runs, steps, logs, jobs, approvals, triggers, drafts |
+| `state.db` | Project index, active project, events, runs, logs, jobs, approvals, triggers, drafts |
 | `library/` | Shared workflow templates |
 | `locations.json` | Folders outside `~/Projects` that hold adopted projects |
 | `pending` | Marker that makes the service start at login |
@@ -152,8 +161,9 @@ ones. A torn last line is ignored. Fields: `id`, `path`, `sha256`, `size`,
 ### Workflow run
 
 `runs` stores the project id, a snapshot of the definition, inputs, state,
-and timing. `steps` stores state, attempt, idempotency key, job id, inputs,
-outputs, and error. `logs` stores timestamped lines.
+timing, and every step's state, attempt, idempotency key, job id, inputs,
+and outputs in one row, so each transition is a single atomic write. `logs`
+stores timestamped lines. `jobs` is the interim adapter's journal.
 
 ## Risks
 
