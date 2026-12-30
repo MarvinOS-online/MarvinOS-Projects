@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=MarvinOS Projects
+GenericName=Projects
+Comment=Keep work in projects and run workflows
+Exec=/usr/bin/marvinos-projects ui
+Icon=marvinos-projects
+Terminal=false
+Categories=Office;ProjectManagement;
+Keywords=project;workflow;automation;
+StartupNotify=true
+StartupWMClass=com.marvinos.Projects
+X-MarvinOS-GpuOwners=marvinos-projects;

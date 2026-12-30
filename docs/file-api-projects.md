@@ -39,7 +39,9 @@ except `/projects/capabilities`. Methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE
   example `chat`). The service trusts these only from a root peer.
 - Stream responses back with their status and the headers `Content-Type`,
   `Content-Disposition`, `Content-Range`, `Accept-Ranges`,
-  `X-Content-Type-Options`, `Content-Security-Policy`, and `Cache-Control`.
+  `X-Content-Type-Options`, `Content-Security-Policy`,
+  `Cross-Origin-Resource-Policy`, and `Cache-Control`. Send request bodies
+  with `Content-Length`; the service does not accept chunked bodies.
   Do not buffer whole files in memory.
 - Reject paths containing `..` or encoded slashes.
 - Unknown fields are rejected by the service with 400.
@@ -420,7 +422,17 @@ on the Web Console, behind the PAM session.
 - Serve only files from that folder, with correct content types.
 - The interface opens Chat with `postMessage({type: "marvinos-projects:open-chat", project_id}, location.origin)`
   when framed, and otherwise goes to `/?view=chat&project_id=<id>`.
+  Accept the message only from the same origin and only with an id matching
+  `p_[0-9a-f]{16}`.
 - Reject cross-origin mutating requests to `/api/file-api/projects/`.
+- Redirect `/projects` to `/projects/`. The page uses relative URLs and hash
+  routes such as `#/p/<id>/runs/<run_id>`.
+- The page sends `X-Projects-Request: 1` and a JSON body on every mutating
+  request. Uploads can reach 48 MiB. It keeps one long poll of up to
+  25 seconds open on `GET /projects/events`.
+- Advertise `ui` in `GET /projects/capabilities` once hosted.
+- On the desktop, `marvinos-projects ui --project <id>` opens the same
+  interface. The launcher is `com.marvinos.Projects.desktop`.
 
 ### Project files in a browser
 

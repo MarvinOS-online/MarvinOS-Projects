@@ -540,6 +540,8 @@ def build_parser():
     s = sub.add_parser("serve", help="run the service in the foreground")
     s.add_argument("--socket")
     s.add_argument("--idle", type=float, help="seconds before exiting when idle; 0 never exits")
+    s = sub.add_parser("ui", help="open the desktop window")
+    s.add_argument("--project", help="project id to show")
     for name, (help, args, project, _) in COMMANDS.items():
         s = sub.add_parser(name, help=help, description=help)
         s.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print JSON")
@@ -557,6 +559,9 @@ def main(argv=None):
     if a.cmd == "serve":
         from .service import serve
         return serve(Config.from_env(socket_path=a.socket, idle_seconds=a.idle))
+    if a.cmd == "ui":
+        from .desktop import main as ui
+        return ui(a.project)
     if not a.cmd:
         ap.print_help()
         return 0

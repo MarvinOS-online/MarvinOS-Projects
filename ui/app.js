@@ -91,6 +91,7 @@ async function render() {
   const gen = ++S.gen;
   S.route = parseRoute();
   S.onEvent = null;
+  MP.blobs.splice(0).forEach((u) => URL.revokeObjectURL(u));
   drawTree();
   const { pid, tab, arg } = S.route;
   if (!pid) {
@@ -258,10 +259,19 @@ MP.views.files = async (p, arg) => {
 function media(pid, path, kind) {
   const src = fileUrl(pid, path);
   if (kind === "image") return h("img", { src, alt: path });
-  if (kind === "audio") return h("audio", { src, controls: true, preload: "metadata" });
-  if (kind === "video") return h("video", { src, controls: true, preload: "metadata" });
-  return null;
+  if (kind !== "audio" && kind !== "video") return null;
+  if (!MP.desktop) return h(kind, { src, controls: true, preload: "metadata" });
+  // WebKitGTK plays media from a private scheme only through a blob.
+  const load = btn(kind === "audio" ? "▶ Load audio" : "▶ Load video", async () => {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error("Could not load this file.");
+    const url = URL.createObjectURL(await r.blob());
+    MP.blobs.push(url);
+    load.replaceWith(h(kind, { src: url, controls: true, autoplay: true }));
+  }, "small");
+  return load;
 }
+MP.blobs = [];
 function kindOf(path) {
   const e = (String(path).split(".").pop() || "").toLowerCase();
   if (/^(png|jpe?g|gif|webp|bmp)$/.test(e)) return "image";
@@ -429,7 +439,7 @@ MP.views.create = async (p) => {
       const st = r.steps[0] || {};
       fill(result, h("div", { class: "row between" }, h("h2", {}, r.name), badge(r.state)),
         r.error ? h("p", { class: "error" }, r.error) : null, outputView(p, st.outputs),
-        MP.runControls ? MP.runControls(r, () => {}) : null);
+        MP.runControls ? MP.runControls(r, () => attempt(async () => follow(await get(`/runs/${r.id}`)))) : null);
       if (["succeeded", "failed", "cancelled", "interrupted"].includes(r.state)) return;
       await new Promise((res) => setTimeout(res, 800));
       try { r = await get(`/runs/${r.id}`); } catch (e) { return fill(result, h("p", { class: "error" }, e.message)); }

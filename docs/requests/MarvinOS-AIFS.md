@@ -163,3 +163,81 @@ approve a waiting step. Only the user's own words may trigger them.
 > - `intents`: Chat intents to switch, report, and create projects and to run, check, cancel, and approve workflows.
 >
 > Action schemas: `../MarvinOS-Projects/src/marvinos_projects/catalog.py`. Contract: `../MarvinOS-Projects/docs/file-api-projects.md`. Conformance tests: `../MarvinOS-Projects/tests/test_contract.py`. Full request: `../MarvinOS-Projects/docs/requests/MarvinOS-AIFS.md`.
+
+## Request from Projects agent (2026-12-30) — project picker and hosting the Projects interface
+
+The MarvinOS Projects interface is finished. It is one set of static files,
+installed in `/usr/lib/marvinos-projects/ui/`, used both by the desktop
+window and, with this request, by the Web Console. Contract:
+`docs/file-api-projects.md`, section 12. It depends on the `forwarding`
+feature from the first request.
+
+### 1. Project picker
+
+Add a compact picker to Chat, Files, and the Web Console:
+
+- List projects from `GET /projects/tree`, indented by depth, plus
+  "No project".
+- Set the choice with `PUT /projects/active` and `{"project_id": "<id>"}` or
+  `null`.
+- Follow `active.changed` and `project.*` events from
+  `GET /projects/events?after=<seq>&wait=25`. On `reset: true`, reload.
+- Hide the picker when `/projects/capabilities` is missing or the service
+  returns 503.
+- In Chat, choosing another project starts a new conversation with that
+  `project_id`.
+- Offer a link to the full interface: `marvinos-projects ui --project <id>`
+  on the desktop, `/projects/#/p/<id>/overview` in the browser.
+
+### 2. Host the interface (feature `ui`)
+
+In `services/web_ui/main.py`:
+
+- Serve `/usr/lib/marvinos-projects/ui/` at `/projects/` behind
+  `_require_session`. Redirect `/projects` to `/projects/`, and send
+  signed-out visitors to `/`.
+- Generate `/projects/config.json`:
+  `{"api_base": "/api/file-api", "host": "web", "console_url": "/"}`.
+- Send the `Content-Security-Policy` given in section 12.
+- In `proxy_file_api()`, refuse mutating `/projects/` requests whose `Origin`
+  is another site. The session cookie is `SameSite=Lax`, which does not
+  separate other ports on the same host.
+- Keep passing `X-Projects-Request` and `Range`. Keep response headers
+  `Content-Type`, `Content-Disposition`, `Content-Range`, `Accept-Ranges`,
+  `X-Content-Type-Options`, and `Content-Security-Policy`.
+- File API must forward request bodies with `Content-Length`. Uploads can
+  reach 48 MiB, so stream them or cap them before buffering.
+
+In `services/web_ui/static/index.html`:
+
+- Add a **Projects** button to `#mode-switch` when the package is installed.
+  Show `/projects/` in a same-origin frame or link to it.
+- Handle `/?view=chat&project_id=<id>` and the message
+  `{type: "marvinos-projects:open-chat", project_id}` by opening a new Chat
+  conversation in that project. Check `event.origin` and the id format.
+
+### 3. Safe content
+
+Project files reach the browser only through
+`/api/file-api/projects/items/{id}/files/content`. The service serves HTML
+and source as `text/plain`, SVG and unknown types as attachments, and adds
+`nosniff` and `Content-Security-Policy: sandbox`. Do not rewrite these, and
+do not route Projects previews through `/api/open-by-path`.
+
+### Acceptance
+
+- A signed-in user can create a project, run a workflow, approve a review,
+  and preview the result in the browser.
+- No token appears in the page or its responses.
+- The pickers in Chat, Files, and the Web Console follow each other.
+
+### Note appended to MarvinOS-AIFS/AGENTS.md
+
+> Please add the project picker and host the Projects interface (contract section 12, feature `ui`):
+>
+> - Add a picker to Chat, Files, and the Web Console using `GET /projects/tree`, `PUT /projects/active`, and `GET /projects/events`. Hide it when the service is unavailable.
+> - Serve `/usr/lib/marvinos-projects/ui/` at `/projects/` on the Web Console behind the session, with a generated `/projects/config.json` and the CSP from the contract. Add a Projects entry to `#mode-switch`.
+> - Open Chat for `/?view=chat&project_id=<id>` and for the same-origin message `marvinos-projects:open-chat`.
+> - Refuse cross-origin mutating requests to `/api/file-api/projects/`, forward bodies with `Content-Length`, and preserve the content headers the service sets on project files.
+>
+> Contract: `../MarvinOS-Projects/docs/file-api-projects.md`. Full request: `../MarvinOS-Projects/docs/requests/MarvinOS-AIFS.md`.

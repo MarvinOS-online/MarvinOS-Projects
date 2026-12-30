@@ -88,3 +88,10 @@ dialog.wide { width: min(760px, 96vw); } dialog::backdrop { background: rgba(0,0
   .tree { max-height: 220px; } main { padding: 1rem; } .split, .setting, .grid { grid-template-columns: 1fr; } .sticky { position: static; }
 }
 .spaced { margin-top: 1rem !important; }
+.step .preview .pre { max-height: 320px; overflow: auto; }
+.step .preview img { max-height: 260px; }
+.step { padding: .7rem 1.1rem; margin-bottom: .6rem; }
+.card .card { padding: .7rem .9rem; margin-bottom: .6rem; background: var(--bg); }
+.card .card .field { margin-bottom: .5rem; }
+.field { align-content: start; }
+#toasts { pointer-events: none; }
