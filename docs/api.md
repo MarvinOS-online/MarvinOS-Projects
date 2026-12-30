@@ -77,8 +77,8 @@ reload. `wait` is at most 60 seconds.
 | `POST /projects/adopt` | `{path, name?}` |
 | `POST /projects/rescan` | `{deep?}` rebuilds the index from manifests |
 | `POST /projects/duplicates/resolve` | `{path}` gives the copy at `path` a new id |
-| `GET /projects/tree` | Nested projects |
-| `GET /projects/templates` | Project templates |
+| `GET /projects/tree?archived=false` | `{"tree": [...], "active": "p_…", "problems": [...]}` with nested `children` |
+| `GET /projects/templates` | `{"templates": [{id, name, description, brief, settings, folders, workflows}]}` |
 | `GET /projects/items/{id}` | One project |
 | `PATCH /projects/items/{id}` | `{description?, settings?, revision?}` |
 | `POST /projects/items/{id}/rename` | `{name}` |
@@ -170,6 +170,7 @@ project is found again by its hash.
 
 `GET /projects/actions` returns `{"adapter": "native|interim|none", "actions": [...]}`
 in the shape of the `/actions` registry, plus the built-in steps.
+`?refresh=1` checks availability again.
 
 `POST /projects/items/{id}/actions/{action}` with
 `{params, output_subfolder?, output_name?, web_confirmed?, consent?}` starts a

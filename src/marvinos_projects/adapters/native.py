@@ -22,6 +22,7 @@ class NativeAdapter(FileAPIAdapter):
         self.fallback = fallback
         self.native_ids: set[str] = set()
         self.wait = 5
+        self.poll = 0.2
 
     def _load_actions(self):
         data = self.api.get("/actions", timeout=40)
@@ -102,7 +103,7 @@ class NativeAdapter(FileAPIAdapter):
                     ctl.sleep(min(30, misses * 2))
                     continue
                 if d.get("status") not in DONE and time.monotonic() - t0 < 0.05:
-                    ctl.sleep(0.2)
+                    ctl.sleep(self.poll)
         except (Cancelled, BackendError):
             with contextlib.suppress(BackendError):
                 self.api.post(url + "/cancel", {}, timeout=15)
@@ -125,6 +126,12 @@ class NativeAdapter(FileAPIAdapter):
         e = d.get("error") or {}
         status = e.get("status") if isinstance(e.get("status"), int) else 502
         raise BackendError(status, str(e.get("detail") or "The job failed"), retryable=e.get("retryable"))
+
+    def events(self, after=0, wait=0):
+        """Job events from File API after a sequence number."""
+        d = self.api.get("/actions/events", timeout=wait + 20, after=after, wait_seconds=wait)
+        return {"events": [e for e in d.get("events") or [] if isinstance(e, dict)],
+                "next": d.get("next") if isinstance(d.get("next"), int) else after}
 
     def end_batch(self, batch):
         if batch and "batches" in self.features:

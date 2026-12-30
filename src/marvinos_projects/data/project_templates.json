@@ -1,0 +1,18 @@
+[
+  {"id": "blank", "name": "Blank", "description": "An empty project.", "brief": "", "settings": {}, "folders": [], "workflows": []},
+  {"id": "research", "name": "Research", "description": "Gather sources and write up what you learn.",
+   "brief": "# {name}\n\n## Question\n\nWhat do I want to find out?\n\n## Audience\n\nWho will read the result?\n\n## Style\n\nPlain language. Name sources. Separate facts from opinions.\n",
+   "settings": {}, "folders": ["Research", "Notes"], "workflows": ["research-brief"]},
+  {"id": "presentation", "name": "Presentation", "description": "Plan a talk and build an illustrated slide deck.",
+   "brief": "# {name}\n\n## Goal\n\nWhat should the audience remember?\n\n## Audience\n\n\n## Style\n\nShort bullets, one idea per slide, consistent images.\n",
+   "settings": {}, "folders": ["Documents", "Images"], "workflows": ["illustrated-deck"]},
+  {"id": "meetings", "name": "Meetings", "description": "Keep private notes from recorded meetings.",
+   "brief": "# {name}\n\n## Purpose\n\n\n## Participants\n\n\n## Style\n\nRecord decisions, owners, and due dates. Do not invent details.\n",
+   "settings": {"web_policy": "never"}, "folders": ["Audio", "Notes"], "workflows": ["meeting-notes"]},
+  {"id": "media", "name": "Media campaign", "description": "Images, music, and narration for one campaign.",
+   "brief": "# {name}\n\n## Goal\n\n\n## Audience\n\n\n## Look and sound\n\nColors, mood, and tone.\n",
+   "settings": {}, "folders": ["Images", "Audio", "Shared"], "workflows": ["narrated-script"]},
+  {"id": "software", "name": "Software", "description": "Notes and generated code for a program.",
+   "brief": "# {name}\n\n## Goal\n\n\n## Language and tools\n\n\n## Conventions\n\n",
+   "settings": {"generated_as_sources": false}, "folders": ["Code", "Notes"], "workflows": []}
+]

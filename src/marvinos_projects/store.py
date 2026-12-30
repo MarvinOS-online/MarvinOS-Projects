@@ -15,6 +15,7 @@ from .errors import ProjectsError, conflict, forbidden, invalid, not_found
 from .util import digest, dumps, loads_strict, new_id, now
 
 RESERVED_TOP = {"snap"}
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 
 @dataclass
@@ -69,8 +70,8 @@ class Store:
         self.projects: dict[str, Project] = {}
         self.problems: list[dict] = []
         self.busy_check = lambda pid: False
-        self.templates = {"blank": {"id": "blank", "name": "Blank", "description": "", "brief": "",
-                                    "settings": {}, "folders": []}}
+        with open(os.path.join(DATA, "project_templates.json"), encoding="utf-8") as fh:
+            self.templates = {t["id"]: t for t in loads_strict(fh.read())}
         self.on_create = []
         self._scanned = 0.0
         self.rescan()

@@ -245,6 +245,8 @@ class App:
         # actions and runs
         @R("GET", "/projects/actions")
         def actions(req):
+            if flag(req.query, "refresh"):
+                getattr(self.selector.get(), "invalidate", lambda: None)()
             reg = self.executor.registry()
             return {"adapter": self.selector.get().name, "actions": list(reg.values())}
 

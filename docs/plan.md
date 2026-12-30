@@ -114,6 +114,7 @@ two would drift.
 | Open folder through File API | `/open` and `/reveal` need an indexed file | The desktop host opens the folder itself. In the browser the button shows the project files |
 | Image seed defaults to 0 | Every "make another" would repeat the same image | When no seed is given, Projects picks a random one and records it |
 | Socket activation only | Triggers and interrupted runs must come back after a reboot | A second user unit starts the service at login only when a marker file says work is pending |
+| No TCP port | Browsers cannot reach a Unix socket while the interface is being developed | `devfake/devserver.py` bridges loopback HTTP to the service for development only. It is never packaged |
 | Headless users | `grant_desktop_user` also grants write access to config | The contract asks AIFS for the narrower grant: socket and token ACLs only |
 
 ## Data model
