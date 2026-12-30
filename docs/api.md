@@ -163,7 +163,7 @@ An asset record:
  "web_sources": [], "status": "present"}
 ```
 
-`status` is `present`, `modified`, or `missing`. A file moved inside the
+`status` is `present`, `modified`, `missing`, or `replaced`. A file moved inside the
 project is found again by its hash.
 
 ## Actions

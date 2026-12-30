@@ -99,7 +99,9 @@ for at most 5 seconds, or until the next event from `GET /projects/events`.
  "output_dirs": {"documents": ".../Documents", "images": ".../Images", "audio": ".../Audio",
                  "video": ".../Video", "code": ".../Code", "research": ".../Research",
                  "notes": ".../Notes"},
+ "archived": false,
  "read_roots": [".../Subprojects/Trailer", ".../Summer Launch/Shared"],
+ "search_roots": [".../Subprojects/Trailer", ".../Summer Launch/Shared"],
  "exclude_roots": [],
  "settings": {"chat_model": "", "search_scope": "project", "web_policy": "ask",
               "generated_as_sources": true, "image_size": "1024x1024",
@@ -108,8 +110,8 @@ for at most 5 seconds, or until the next event from `GET /projects/events`.
  "revision": 4}
 ```
 
-`read_roots` includes everything below each root. `exclude_roots` removes
-subtrees. Always exclude `.marvinos-project/` and other hidden folders.
+`read_roots` is every folder actions may read, including everything below
+each root. `search_roots` is the part search covers, minus `exclude_roots`. Always exclude `.marvinos-project/` and other hidden folders.
 File API must re-check that every root is inside the caller's home and is
 not a symlink before writing.
 
@@ -139,7 +141,7 @@ Rules:
   Sending both `project_id` and `restrict_path` returns 400.
 - When the session has no `chat_model`, use `settings.chat_model` if installed.
 - `search_scope: "everywhere"` means no restriction. Otherwise search covers
-  the union of `read_roots` minus `exclude_roots`. Fleet scope is not used
+  the union of `search_roots` minus `exclude_roots`. Fleet scope is not used
   inside a project unless `search_everywhere` is set.
 - When `generated_as_sources` is false, leave generated files out of sources.
   When true, do not discount them.
@@ -423,8 +425,9 @@ on the Web Console, behind the PAM session.
 ### Project files in a browser
 
 The service already sets safe headers. Preserve them. Inline display is
-limited to raster images, audio, video, and plain text. Everything else,
-including HTML and SVG, is `application/octet-stream` as an attachment with
+limited to raster images, audio, video, and plain text. Source files,
+including HTML, are served as `text/plain`. Everything else, including SVG,
+is `application/octet-stream` as an attachment. Every response carries
 `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
 Do not serve project files through `/files/{id}/content` with their original
 type from the Projects interface.
