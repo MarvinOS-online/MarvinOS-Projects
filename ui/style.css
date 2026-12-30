@@ -95,3 +95,4 @@ dialog.wide { width: min(760px, 96vw); } dialog::backdrop { background: rgba(0,0
 .card .card .field { margin-bottom: .5rem; }
 .field { align-content: start; }
 #toasts { pointer-events: none; }
+.field-days { margin-bottom: .85rem; gap: .8rem; }

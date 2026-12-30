@@ -82,6 +82,17 @@ def fake_llm(prompt, material="", listing=False, n=5):
     return f"## Overview\n- First point about {prompt[:60]}\n- Second point\n\n## Details\nA short paragraph.{tail}"
 
 
+def fake_draft(text):
+    topic = " ".join(text.split(":", 1)[-1].split())[:60] or "topic"
+    return "```json\n" + json.dumps({
+        "name": "Drafted workflow", "description": topic,
+        "inputs": {"topic": {"type": "string", "title": "Topic"}},
+        "steps": [{"id": "write", "title": "Write about it", "action": "llm.generate",
+                   "params": {"prompt": "Write a short piece about ${inputs.topic}."}},
+                  {"id": "save", "title": "Save it", "action": "note",
+                   "params": {"title": "${inputs.topic}", "text": "${steps.write.text}"}}]}) + "\n```"
+
+
 def office_text(params):
     out = [params.get("title", "")]
 
@@ -452,6 +463,8 @@ class FakeFileAPI:
             msgs = req.body["messages"]
             if self.chat_replies:
                 text = self.chat_replies.pop(0)
+            elif "You design workflows" in msgs[0]["content"]:
+                text = fake_draft(msgs[-1]["content"])
             elif "fenced code block" in msgs[0]["content"]:
                 text = "```python\nprint('hello')\n```"
             else:
@@ -534,5 +547,6 @@ class FakeFileAPI:
 
         R("POST", "/chat/sessions/{sid}/tools")(lambda req, sid: {"deep_thinking": True})
         R("POST", "/chat/sessions/{sid}/deep-thinking")(
-            lambda req, sid: {"answer": self.chat_replies.pop(0) if self.chat_replies else "Deep answer"})
+            lambda req, sid: {"answer": self.chat_replies.pop(0) if self.chat_replies else fake_draft(req.body["prompt"])
+                              if "You design workflows" in req.body["prompt"] else "Deep answer"})
         R("DELETE", "/chat/sessions/{sid}")(lambda req, sid: {"ok": bool(self.sessions.pop(sid, None) is not None)})

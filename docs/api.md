@@ -235,23 +235,52 @@ the choices or the shown value are files.
 
 | Route | Body |
 |---|---|
-| `POST /projects/items/{id}/drafts` | `{description, deep_thinking?}` |
-| `GET /projects/drafts/{did}` | `{id, state, workflow, errors, attempts}` |
-| `POST /projects/drafts/{did}/approve` | `{workflow?}` saves the reviewed draft |
-| `DELETE /projects/drafts/{did}` | Discard |
+| `POST /projects/items/{id}/drafts` | `{description, deep_thinking?}`. Returns 202 with the draft |
+| `GET /projects/drafts?project_id=&options=1` | `{"drafts": [...]}`, plus `options` on request |
+| `GET /projects/drafts/{did}` | One draft |
+| `POST /projects/drafts/{did}/approve` | `{workflow?}` saves the reviewed draft, or the edited version given |
+| `DELETE /projects/drafts/{did}` | Discard, or stop drafting |
+
+```json
+{"id": "d_1a2b3c4d5e6f", "project_id": "p_…", "state": "ready", "description": "...",
+ "deep_thinking": false, "workflow": {...}, "errors": [], "warnings": [], "attempts": 2,
+ "error": "", "created_at": "..."}
+```
+
+`state` is `drafting`, `ready`, or `failed`. A `ready` draft may still list
+`errors` that the user has to fix. One draft is written at a time (429
+otherwise). `deep_thinking: true` is the user's consent for that one draft.
 
 ## Triggers
 
 | Route | Body |
 |---|---|
-| `GET /projects/triggers?project_id=` | |
-| `POST /projects/items/{id}/triggers` | `{workflow_id, kind, schedule?, folder?, pattern?, inputs?, min_interval?, max_per_day?, enabled?}` |
-| `PATCH /projects/triggers/{tid}` | `{enabled?, ...}` |
+| `GET /projects/triggers?project_id=` | `{"triggers": [...]}` |
+| `POST /projects/items/{id}/triggers` | `{workflow_id, kind, schedule?, folder?, pattern?, file_input?, inputs?, min_interval?, max_per_day?, missed?, enabled?}` |
+| `GET /projects/triggers/{tid}` | One trigger |
+| `PATCH /projects/triggers/{tid}` | Any of the fields above |
 | `DELETE /projects/triggers/{tid}` | |
 
-`kind` is `schedule` with `schedule: {"every_minutes": 60}` or
-`{"daily_at": "08:30", "days": [0,1,2,3,4]}` (0 is Monday), or `folder` with
-`folder` and an optional glob `pattern`. Triggers are created disabled.
+```json
+{"id": "t_5e6f7a8b9c0d", "project_id": "p_…", "workflow_id": "digest", "kind": "schedule",
+ "schedule": {"daily_at": "08:30", "days": [0, 1, 2, 3, 4]}, "folder": "", "pattern": "",
+ "file_input": "", "inputs": {}, "min_interval": 60, "max_per_day": 10, "missed": "skip",
+ "enabled": true, "summary": "Mon, Tue, Wed, Thu, Fri at 08:30", "status": "",
+ "next_run": "...", "last_run": null, "last_run_id": "", "runs_today": 0, "created_at": "..."}
+```
+
+- `kind: "schedule"` takes `{"every_minutes": 15-43200}` or
+  `{"daily_at": "HH:MM", "days": [0-6]}`, in local time with 0 as Monday.
+- `kind: "folder"` takes `folder`, an optional glob `pattern`, and
+  `file_input`, the workflow input that receives the file (default: the first
+  file input).
+- `min_interval` is 30-86400 seconds. `max_per_day` is 1-100.
+- `missed` is `skip` (default) or `once`.
+- Triggers are off unless `enabled` is true. Turning one on needs an approved
+  workflow (428 otherwise).
+
+Drafts cannot be approved and triggers cannot be changed by calls File API
+marks as coming from Chat.
 
 ## Limits
 
@@ -269,3 +298,4 @@ the choices or the shown value are files.
 | Waiting for the GPU | 1 hour per step |
 | Bytes written per run | 2 GiB |
 | Concurrent runs | 3, with 50 queued |
+| Triggers turned on | 20 |

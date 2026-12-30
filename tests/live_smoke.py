@@ -73,6 +73,18 @@ class LiveSmoke(unittest.TestCase):
         out = self.act("speech.synthesize", text="Hello from the smoke test.")
         self.assertTrue(self.act("speech.transcribe", file=out["file"])["text"])
 
+    def test_6_draft(self):
+        did = self.app.drafts.start(self.p.id, "Take a topic, write a short poem about it, and save it as a note.")["id"]
+        end = time.time() + 600
+        while time.time() < end:
+            d = self.app.drafts.get(did)
+            if d["state"] != "drafting":
+                print(d, file=sys.stderr)
+                self.assertEqual(d["state"], "ready", d["error"])
+                return
+            time.sleep(1)
+        self.fail("timed out")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

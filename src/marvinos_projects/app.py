@@ -10,12 +10,14 @@ from . import API_VERSION, CONTRACT_VERSION, __version__, manifest as mf
 from .actions import Executor
 from .adapters import Selector
 from .db import DB
+from .drafts import Drafts
 from . import workflow as W
-from .errors import invalid
+from .errors import forbidden, invalid
 from .files import Files, content_type
 from .runner import Runner
 from .server import Reply, Router, file_reply
 from .store import Store
+from .triggers import Triggers
 from .util import check_fields as F, get_bool, get_dict, get_int, get_str
 
 
@@ -34,27 +36,33 @@ class App:
         self.executor = Executor(self.store, self.files, self.selector)
         self.workflows = W.Workflows(self.store, self.executor)
         self.runner = Runner(self.store, self.executor, self.workflows)
+        self.drafts = Drafts(self.store, self.executor, self.workflows, self.runner)
+        self.triggers = Triggers(self.store, self.files, self.workflows, self.runner)
         self.runner.on_change.append(lambda r: self.mark_pending())
+        self.triggers.on_change.append(self.mark_pending)
         self.router = Router()
         self._routes()
         self._workflow_routes()
+        self._automation_routes()
         self.mark_pending()
 
     def mark_pending(self):
         """Leave a marker so the service starts at the next login while work remains."""
         path = os.path.join(self.cfg.state_dir, "pending")
         with self.runner.lock, contextlib.suppress(OSError):
-            want = self.busy()
+            want = self.runner.busy() or self.triggers.armed()
             if want and not os.path.exists(path):
                 os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             elif not want and os.path.exists(path):
                 os.unlink(path)
 
     def busy(self):
-        return self.runner.busy()
+        return self.runner.busy() or self.drafts.busy() or self.triggers.armed()
 
     def close(self):
         self.db.wake()
+        self.triggers.shutdown()
+        self.drafts.shutdown()
         self.runner.shutdown()
         self.db.close()
 
@@ -383,3 +391,61 @@ class App:
             b = F(req.body, ("step", "decision", "choice"), ("step", "decision"))
             return rn.review(rid, get_str(b, "step", required=True), get_str(b, "decision", required=True),
                              get_int(b, "choice", None, 0, 1000))
+
+    def _automation_routes(self):
+        R = self.router.route
+        dr, tr = self.drafts, self.triggers
+        P = "/projects/items/{pid}"
+
+        def by_user(req):
+            if req.peer_uid == 0 and req.headers.get("x-marvinos-projects-client") == "chat":
+                raise forbidden("Do this in MarvinOS Projects")
+
+        @R("GET", "/projects/drafts")
+        def dlist(req):
+            out = dr.list(req.query.get("project_id"))
+            if flag(req.query, "options"):
+                out["options"] = dr.options()
+            return out
+
+        @R("POST", P + "/drafts")
+        def dnew(req, pid):
+            b = F(req.body, ("description", "deep_thinking"), ("description",))
+            return Reply(dr.start(pid, get_str(b, "description", required=True, maxlen=4000),
+                                  get_bool(b, "deep_thinking")), 202)
+
+        @R("GET", "/projects/drafts/{did}")
+        def dget(req, did):
+            return dr.get(did)
+
+        @R("POST", "/projects/drafts/{did}/approve")
+        def dok(req, did):
+            by_user(req)
+            b = F(req.body, ("workflow",))
+            return Reply(dr.approve(did, get_dict(b, "workflow") or None), 201)
+
+        @R("DELETE", "/projects/drafts/{did}")
+        def ddel(req, did):
+            return dr.discard(did)
+
+        @R("GET", "/projects/triggers")
+        def tlist(req):
+            return tr.list(req.query.get("project_id"))
+
+        @R("POST", P + "/triggers")
+        def tnew(req, pid):
+            by_user(req)
+            return Reply(tr.create(pid, req.body), 201)
+
+        @R("GET", "/projects/triggers/{tid}")
+        def tget(req, tid):
+            return tr.get(tid)
+
+        @R("PATCH", "/projects/triggers/{tid}")
+        def tset(req, tid):
+            by_user(req)
+            return tr.update(tid, req.body)
+
+        @R("DELETE", "/projects/triggers/{tid}")
+        def tdel(req, tid):
+            return tr.delete(tid)

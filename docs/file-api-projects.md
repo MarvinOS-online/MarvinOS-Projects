@@ -400,6 +400,8 @@ limited to the caller's project, unlike `/ops/reprocess`.
 | Cancel workflow | "Cancel that workflow" | `POST /projects/runs/{id}/cancel` |
 | Approve step | "Approve the outline" | `POST /projects/runs/{id}/review` |
 
+Send `X-MarvinOS-Projects-Client: chat` on these calls. The service then
+treats inputs as untrusted and refuses to approve drafts or change triggers.
 Only the user's own words trigger these intents, never file or web content.
 Show what is being approved before approving. Return
 `local_intent: "project"` and a `project` object with `id`, `name`, and any
@@ -446,11 +448,53 @@ type from the Projects interface.
 
 ## 13. Other MarvinOS apps
 
-Image, Music, Video, Voice, and Coder follow the active project through
-`GET /projects/active` and `GET /projects/events`, or call the user's socket
-directly. They read the context when a job starts, save into `output_dirs`,
-and record the result with `POST /projects/items/{id}/assets` and
-`origin: "app"`. With no active project or no service they behave as before.
+Image, Music, Video, Voice, and Coder follow the active project in their own
+windows. They talk to the user's service directly on
+`$XDG_RUNTIME_DIR/marvinos-projects/projects.sock`, which needs no token, or
+through File API once `forwarding` is advertised. Every mutating request
+carries `X-Projects-Request: 1` and `Content-Type: application/json`.
+
+1. Read `GET /projects/active` when the window opens, and follow
+   `active.changed` and `project.*` from
+   `GET /projects/events?after=<seq>&wait=25` on a background thread.
+2. Show the project's name in the window and let the user opt out for that
+   window.
+3. When a job starts, read `GET /projects/items/{id}/context` and keep that
+   id and context for the whole job. A later switch affects only later jobs.
+4. Save the finished file into the matching `output_dirs` entry. Create the
+   folder if needed. Publish atomically and never overwrite; add `-2`, `-3`.
+   Keep intermediate files and JSON sidecars out of the project.
+5. Record the file:
+
+```json
+POST /projects/items/{id}/assets
+{"path": "/home/<user>/Projects/A/Images/mug.png", "origin": "app",
+ "action": "image.generate", "prompt": "A ceramic mug",
+ "params": {"prompt": "A ceramic mug", "width": 1024, "height": 1024},
+ "model": "flux2-klein-4b", "seed": 42, "sources": [],
+ "idempotency_key": "image:<unique job id>"}
+```
+
+`path` may be absolute or relative to the project. Use the action IDs and
+parameter names from section 8 in `params`, so "make another like this"
+works. `sources` are paths relative to the project.
+
+| App | Folder | Actions | Default from `settings` |
+|---|---|---|---|
+| Image | `images` | `image.generate`, `image.edit` | `image_size` |
+| Music | `audio` | `music.generate`, `music.cover`, `music.repaint` | `music_duration` |
+| Video | `video` | `video.generate` | |
+| Voice | `audio` for recordings, `notes` for memos | `voice.record`, `speech.transcribe` | `voice` |
+| Coder | `code` | `code.generate`, `code.session` | |
+
+- With no active project, no socket, or any error reaching the service, the
+  app behaves exactly as before. Use short timeouts and never block the
+  window on the service.
+- If the project is gone when a job finishes, save to the app's usual folder
+  and say so.
+- Command-line and worker entry points that File API calls must not follow
+  the active project on their own. File API chooses their destination.
+- Apply a project default only until the user picks another value.
 
 ## 14. Errors and limits
 

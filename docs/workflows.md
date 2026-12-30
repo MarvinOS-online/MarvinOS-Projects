@@ -111,3 +111,47 @@ with the same id in a sub-project overrides it there. The library holds
 built-in templates and your own, stored in
 `~/.local/share/marvinos-projects/library/`. Removed workflows are kept in
 `.marvinos-project/removed-workflows/`.
+
+## Drafting from a description
+
+Choose **Describe it**, or run `marvinos-projects draft "..."`. The language
+model proposes a workflow using only actions this computer offers. Projects
+checks it and asks the model to fix problems up to two times. Deep thinking
+is used only when you choose it for that draft.
+
+The draft opens in the editor. Nothing is saved or run until you approve it.
+Unreviewed drafts are kept for seven days.
+
+## Automation
+
+A trigger runs a workflow on a schedule or when a file is added to a folder.
+
+```bash
+marvinos-projects trigger-add digest --at 08:30 --days 0,1,2,3,4
+marvinos-projects trigger-add meeting-notes --folder Audio/Inbox --pattern '*.wav'
+marvinos-projects trigger t_5e6f7a8b9c0d on
+```
+
+- Triggers are off until you turn them on, and only for an approved workflow.
+- At most 20 can be on. Each allows 10 runs a day by default (up to 100) and
+  at least 60 seconds between runs (30 at the least). Schedules are at least
+  15 minutes apart.
+- A trigger never starts a workflow that is already running or waiting in
+  that project.
+- Review, web approval, and consent steps still wait for you.
+- Changing the workflow, or archiving the project, turns its triggers off.
+  So do three failed starts in a row.
+
+**Missed schedules.** Triggers run while you are logged in. If the computer
+was off, asleep, or logged out more than five minutes past a scheduled time,
+that run is skipped and the trigger says so. With `missed: "once"`
+(`--catch-up`), one run starts as soon as possible if the missed time is
+within the last day. Several missed times never produce several runs. A
+scheduled run is also skipped when the previous run is unfinished or a limit
+is reached.
+
+**Folder triggers** watch files directly inside one folder. Files present
+when the trigger is turned on are ignored. Files added while the computer was
+off are picked up afterwards. Each file starts one run, oldest first, after
+it stops changing. Files wait their turn while another run is active or a
+limit is reached. Files the same workflow produced are ignored.

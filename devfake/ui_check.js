@@ -150,7 +150,28 @@
     await until("archived", () => document.getElementById("switcher").value === "");
     ok("archiving clears the active project");
 
-    if (window.__uiExtra) await window.__uiExtra({ click, set, dlg, closed, text, heading, tab, until, find, ok, all, parent, control, sleep });
+    go(parent, "workflows");
+    await click("Describe it");
+    await dlg("Describe a workflow");
+    await set("What should happen, step by step?", "Write about a topic and save it");
+    await click("Write draft");
+    await text("This is a draft written by AI");
+    ok("draft is not saved early", (await get(item(parent, "/workflows"))).workflows.length === 0);
+    await click("Approve and save");
+    await until("draft saved", () => find("Run saved version"));
+    await click("← All workflows");
+    await click("Add automation");
+    d = await dlg("Add automation");
+    await set("Time", "07:45");
+    await set("Topic", "tides");
+    await click("Save");
+    await closed();
+    await text("Daily at 07:45");
+    await click("Turn on");
+    await until("trigger on", () => find("Turn off"));
+    await click("Turn off");
+    await until("trigger off", () => find("Turn on"));
+    ok("automation");
     window.__uiCheck = JSON.stringify({ ok: true, done });
   } catch (e) {
     window.__uiCheck = JSON.stringify({ ok: false, done, error: String(e.message || e) });

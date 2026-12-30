@@ -34,6 +34,7 @@ class Limits:
     max_text: int = 24000
     max_sanitize: int = 12000
     max_history: int = 500
+    max_triggers: int = 20
 
 
 @dataclass

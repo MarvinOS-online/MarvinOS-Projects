@@ -519,6 +519,108 @@ def _(cli, a):
     return finish(cli, cli.c.post(f"/runs/{a.id}/resume", body), not a.no_wait)
 
 
+# ---------- drafts and triggers ----------
+def show_draft(d):
+    out(f"{d['id']}  [{d['state']}]")
+    if d["error"]:
+        out(f"  {d['error']}")
+    if d["workflow"]:
+        out(dumps(d["workflow"], True).rstrip())
+        for e in d["errors"]:
+            out(f"error: {e['path']}: {e['message']}")
+        out(f"Not saved. Review it, then run: marvinos-projects draft-approve {d['id']}")
+
+
+@command("draft", "Draft a workflow from a description", arg("description"),
+         arg("--deep", action="store_true", help="allow deep thinking for this draft"),
+         arg("--no-wait", action="store_true"), project=True)
+def _(cli, a):
+    d = cli.c.post(cli.P(a, "/drafts"), {"description": a.description, "deep_thinking": a.deep})
+    while not a.no_wait and d["state"] == "drafting":
+        time.sleep(1)
+        d = cli.c.get(f"/drafts/{d['id']}")
+    cli.show(d, show_draft)
+    return 1 if d["state"] == "failed" else 0
+
+
+@command("drafts", "List drafts, or show one", arg("id", nargs="?"), project=True)
+def _(cli, a):
+    if a.id:
+        cli.show(cli.c.get(f"/drafts/{a.id}"), show_draft)
+    else:
+        cli.show(cli.c.get("/drafts", project_id=cli.pid(a.project)),
+                 lambda d: [out(f"{x['id']}  {x['state']:9} {x['description'][:70]}") for x in d["drafts"]])
+
+
+@command("draft-approve", "Save a reviewed draft as a workflow", arg("id"), arg("--file", help="edited JSON"),
+         arg("--yes", action="store_true"))
+def _(cli, a):
+    d = cli.c.get(f"/drafts/{a.id}")
+    body = {"workflow": load_json(a.file)} if a.file else {}
+    if not a.yes:
+        if cli.as_json or not sys.stdin.isatty():
+            raise ProjectsError(428, "Look at the draft, then approve it with --yes")
+        out(dumps(body.get("workflow") or d["workflow"], True))
+        if input("Save this workflow? [y/N] ").strip().lower() != "y":
+            return 1
+    cli.show(cli.c.post(f"/drafts/{a.id}/approve", body), show_wf)
+
+
+@command("draft-rm", "Discard a draft", arg("id"))
+def _(cli, a):
+    cli.show(cli.c.call("DELETE", f"/drafts/{a.id}"), lambda d: out("Discarded"))
+
+
+def show_trigger(t):
+    out(f"{t['id']}  [{'on' if t['enabled'] else 'off'}]  {t['workflow_id']}: {t['summary']}"
+        + (f"  next {t['next_run']}" if t["next_run"] else "") + (f"  ({t['status']})" if t["status"] else ""))
+
+
+@command("triggers", "List triggers", arg("--all", action="store_true"), project=True)
+def _(cli, a):
+    q = {} if a.all else {"project_id": cli.pid(a.project)}
+    cli.show(cli.c.get("/triggers", **q), lambda d: [show_trigger(t) for t in d["triggers"]]
+             or out("No triggers. Add one with 'marvinos-projects trigger-add'."))
+
+
+@command("trigger-add", "Add a trigger for a workflow", arg("workflow"), arg("inputs", nargs="*", metavar="KEY=VALUE"),
+         arg("--every", type=int, metavar="MINUTES"), arg("--at", metavar="HH:MM"),
+         arg("--days", help="weekdays for --at, 0 is Monday, such as 0,1,2,3,4"),
+         arg("--folder", help="run when a file is added here"), arg("--pattern"), arg("--file-input"),
+         arg("--catch-up", action="store_true", help="run once after a missed time"),
+         arg("--max-per-day", type=int), arg("--min-interval", type=int, metavar="SECONDS"),
+         arg("--enable", action="store_true"), project=True)
+def _(cli, a):
+    if sum(x is not None for x in (a.every, a.at, a.folder)) != 1:
+        raise ProjectsError(400, "Give one of --every, --at, or --folder")
+    base = cli.P(a)
+    wf = cli.c.get(f"{base}/workflows/{a.workflow}")["workflow"]
+    body = {"workflow_id": a.workflow, "inputs": kv(a.inputs, text_inputs(wf)), "enabled": a.enable,
+            "missed": "once" if a.catch_up else "skip"}
+    if a.folder:
+        body.update(kind="folder", folder=a.folder)
+        body.update({k: v for k, v in (("pattern", a.pattern), ("file_input", a.file_input)) if v})
+    elif a.every is not None:
+        body.update(kind="schedule", schedule={"every_minutes": a.every})
+    else:
+        body.update(kind="schedule", schedule={"daily_at": a.at})
+        if a.days:
+            try:
+                body["schedule"]["days"] = [int(x) for x in a.days.split(",")]
+            except ValueError:
+                raise ProjectsError(400, "--days takes numbers such as 0,1,2") from None
+    body.update({k: v for k, v in (("max_per_day", a.max_per_day), ("min_interval", a.min_interval)) if v})
+    cli.show(cli.c.post(base + "/triggers", body), show_trigger)
+
+
+@command("trigger", "Turn a trigger on or off, or remove it", arg("id"), arg("op", choices=["on", "off", "rm"]))
+def _(cli, a):
+    if a.op == "rm":
+        cli.show(cli.c.call("DELETE", f"/triggers/{a.id}"), lambda d: out("Removed"))
+    else:
+        cli.show(cli.c.call("PATCH", f"/triggers/{a.id}", {"enabled": a.op == "on"}), show_trigger)
+
+
 @command("watch", "Print change events")
 def _(cli, a):
     nxt = cli.c.get("/events")["next"]

@@ -94,6 +94,15 @@ MarvinOS Projects decides what happens and where results go. AIFS carries it out
     project content is not sent out unseen.
 18. **Inputs from Chat and triggers are untrusted** and are sanitized like
     file text.
+19. **Drafting** uses `/llm/chat` with a compact list of the actions this
+    computer offers. Mechanical slips are fixed with fixed rules, then the
+    model gets two chances to repair what validation found. Deep thinking
+    writes only the first attempt. Drafts stay in per-user state until
+    approved.
+20. **Triggers** poll every 20 seconds. Polling needs no extra dependency and
+    survives folders being created or renamed. A trigger is tied to the hash
+    of the workflow it was turned on for and turns itself off when that
+    changes. Missed schedules are skipped by default.
 
 ### Interface evaluation
 
