@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -17,8 +18,21 @@ from .util import dumps, refuse_root
 DONE = {"succeeded", "failed", "cancelled", "interrupted"}
 
 
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def safe(text):
+    """Drop control characters so file and model text cannot drive the terminal."""
+    return _CTRL.sub("", str(text).replace("\r\n", "\n"))
+
+
 def out(text=""):
-    print(text)
+    print(safe(text))
+
+
+def out_json(data, pretty=True):
+    text = dumps(data, pretty).rstrip()
+    print(_CTRL.sub(lambda m: f"\\u{ord(m.group()):04x}", text))
 
 
 def load_json(arg):
@@ -58,7 +72,7 @@ class CLI:
 
     def show(self, data, fn=None):
         if self.as_json:
-            out(dumps(data, True).rstrip())
+            out_json(data)
         elif fn:
             fn(data)
         else:
@@ -626,10 +640,17 @@ def _(cli, a):
     nxt = cli.c.get("/events")["next"]
     try:
         while True:
-            d = cli.c.get("/events", after=nxt, wait=30)
+            try:
+                d = cli.c.get("/events", after=nxt, wait=30)
+            except ProjectsError as exc:
+                if exc.status != 429:
+                    raise
+                time.sleep(5)
+                continue
             nxt = d["next"]
             for e in d["events"]:
-                print(dumps(e), flush=True)
+                out_json(e, False)
+                sys.stdout.flush()
     except KeyboardInterrupt:
         return 0
 
@@ -672,11 +693,11 @@ def main(argv=None):
         return COMMANDS[a.cmd][3](cli, a) or 0
     except ProjectsError as exc:
         if a.json:
-            out(dumps(exc.body()))
+            out_json(exc.body(), False)
         else:
-            print(f"marvinos-projects: {exc.detail}", file=sys.stderr)
+            print(safe(f"marvinos-projects: {exc.detail}"), file=sys.stderr)
             for e in exc.extra.get("errors", [])[:20]:
-                print(f"  {e['path']}: {e['message']}", file=sys.stderr)
+                print(safe(f"  {e['path']}: {e['message']}"), file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"marvinos-projects: {exc}", file=sys.stderr)

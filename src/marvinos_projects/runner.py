@@ -27,10 +27,13 @@ OPEN = (*ACTIVE, "waiting_review", "interrupted")
 FINAL = ("succeeded", "failed", "cancelled")
 STEP_DONE = ("succeeded", "failed", "skipped")
 ORIGINS = ("manual", "chat", "trigger", "cli")
-PRIVATE = ("definition", "created", "file_reviews", "active_seconds", "bytes", "untrusted_inputs", "date",
+PRIVATE = ("v", "definition", "created", "file_reviews", "active_seconds", "bytes", "untrusted_inputs", "date",
            "web_confirmed", "consent", "web_confirmed_fixed")
 STEP_PRIVATE = ("def", "loop", "item", "item_tainted", "idem", "submitted", "tainted", "granted", "tries",
                 "expanded", "clean", "recover", "prepared", "gen", "derived", "san")
+
+
+RUN_VERSION = 1
 
 
 class Park(Exception):
@@ -94,7 +97,7 @@ class Runner:
         if not row:
             raise not_found("That run was not found")
         r = json.loads(row[0])
-        if "definition" not in r:  # written by an early development build
+        if "definition" not in r or r.get("v", 1) > RUN_VERSION:  # written by an early development build
             r.update(definition={"steps": []}, state="interrupted" if r["state"] in OPEN else r["state"],
                      inputs={}, origin="manual", partial=False, legacy=True)
             for s in r.get("steps", []):
@@ -167,7 +170,7 @@ class Runner:
             raise ProjectsError(429, "Too many runs are waiting. Try again later")
         deps, _ = W.graph(wf["steps"])
         t = time.time()
-        return {"id": new_id("r", 6), "project_id": p.id, "project_name": p.name, "workflow_id": wf["id"],
+        return {"v": RUN_VERSION, "id": new_id("r", 6), "project_id": p.id, "project_name": p.name, "workflow_id": wf["id"],
                 "name": wf["name"], "state": "queued", "origin": origin, "inputs": inputs,
                 "definition": copy.deepcopy(wf), "created": t, "created_at": iso(t), "started_at": None,
                 "finished_at": None, "error": "", "partial": False, "files": [],
@@ -622,7 +625,7 @@ class Runner:
                                   origin=self._origin(r, s))
         try:
             res = self._exec(r, s, spec, job, {"text": text}, lv, spec["timeout_seconds"])
-        except (BackendError, Unknown) as exc:
+        except (ProjectsError, Unknown) as exc:
             if isinstance(exc, BackendError) and exc.status == 429:
                 raise
             raise BackendError(503, f"The sanitizer failed, so the text was not passed on: "
@@ -683,6 +686,8 @@ class Runner:
                     right = self._eval(r, s, c.get("right"))[0]
                 except W.Missing:
                     left, right = None, c.get("right")
+                except W.RefError as exc:
+                    raise invalid(f"if: {exc}") from None
                 if not W.condition(c["op"], left, right):
                     return self._skip(r, s, "Condition not met")
             if r.get("single"):
@@ -723,6 +728,8 @@ class Runner:
         if g and g != "text" and not r.get("single"):
             batch = lv["batch"] = f"{r['id']}-{g}"
         timeout = min(d.get("timeout") or spec["timeout_seconds"], self.lim.max_step_seconds)
+        # One long step cannot carry the run far past its overall limit.
+        timeout = min(timeout, max(1.0, self.lim.max_run_seconds - r["active_seconds"]))
         policy = d.get("retry") or {}
         attempts, delay = policy.get("attempts", 1), policy.get("delay", 5)
         while True:
@@ -748,13 +755,18 @@ class Runner:
                 break
             except BackendError as exc:
                 s.update(submitted=False, recover=False, job_id="")
+                self._account(r, lv)
+                if r["active_seconds"] >= self.lim.max_run_seconds:
+                    s.update(state="failed", error=exc.detail, finished_at=now())
+                    raise Stop("failed", "This run reached its time limit") from None
                 if exc.retryable and exc.status != 429 and s.get("tries", 1) < attempts:
                     self._log(r, f"{exc.detail}. Trying again", s["id"], "warning")
                     self._save(r)
                     self._sleep(lv, delay * self.lim.retry_scale)
                     continue
                 raise
-        s["tainted"] = bool(spec["untrusted_output"])
+        # Text that passed through an unguarded step stays untrusted.
+        s["tainted"] = bool(spec["untrusted_output"]) or (bool(s.get("tainted")) and aid != "text.sanitize")
         s["warnings"] += [str(w) for w in res.get("warnings") or []]
         self._done(r, s, res["output"], res["files"])
 

@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import zipfile
+import zlib
 from xml.etree import ElementTree
 
 from . import fs, manifest as mf
@@ -16,6 +17,7 @@ from .errors import ProjectsError, forbidden, invalid, not_found
 from .util import dumps, get_str, loads_strict, new_id, now, slug, iso
 
 ASSETS = [fs.META, "assets.jsonl"]
+MAX_LOG = 64 << 20
 ORIGINS = ("chat", "workflow", "import", "app", "user")
 
 KINDS = {
@@ -66,7 +68,7 @@ def clean_web_sources(items):
         if not isinstance(it, dict):
             raise invalid("Each web source must be an object")
         url = str(it.get("url") or "")[:2000]
-        if not re.match(r"^https?://", url, re.I):
+        if not re.match(r"^https?://[^\s<>\x00-\x1f]+$", url, re.I):
             continue
         row = {"url": url}
         for k in ("title", "source_name", "source_tier", "source_kind"):
@@ -108,8 +110,9 @@ def extract_text(fh, name, limit):
                 budget -= info.file_size
                 if budget < 0:
                     break
-                xml = z.read(n)
-                if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
+                with z.open(info) as member_fh:
+                    xml = member_fh.read(info.file_size + 1)
+                if len(xml) > info.file_size or b"<!DOCTYPE" in xml or b"<!ENTITY" in xml or b"\x00" in xml[:64]:
                     return None
                 for el in ElementTree.fromstring(xml).iter():
                     tag = el.tag.rsplit("}", 1)[-1]
@@ -122,8 +125,39 @@ def extract_text(fh, name, limit):
                                 break
             return "\n".join(out)[:limit]
     except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, OSError, RuntimeError, NotImplementedError,
-            ValueError, EOFError):
+            ValueError, EOFError, zlib.error, RecursionError, MemoryError):
         return None
+
+
+TEXT_FIELDS = ("sha256", "kind", "created_at", "origin", "action", "prompt", "model", "run_id", "step_id",
+               "workflow_id", "idempotency_key")
+
+
+def clean_record(r):
+    """Normalize a record read from disk, which may have been edited by hand."""
+    if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not isinstance(r.get("path"), str):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", r["id"]):
+        return None
+    try:
+        r["path"] = "/".join(fs.split_rel(r["path"]))
+    except ProjectsError:
+        return None
+    for k in TEXT_FIELDS:
+        if not isinstance(r.get(k), str):
+            r[k] = ""
+    r["kind"] = r["kind"] or kind_of(r["path"])
+    for k in ("size", "seed"):
+        if isinstance(r.get(k), bool) or not isinstance(r.get(k), int):
+            r[k] = None
+    if not isinstance(r.get("params"), dict):
+        r["params"] = {}
+    src = r.get("sources")
+    r["sources"] = [s for s in src if isinstance(s, str)] if isinstance(src, list) else []
+    web = r.get("web_sources")
+    r["web_sources"] = clean_web_sources([w for w in web if isinstance(w, dict)]) if isinstance(web, list) else []
+    r.pop("status", None)
+    return r
 
 
 class Files:
@@ -137,7 +171,10 @@ class Files:
     def _load(self, root) -> dict:
         try:
             with fs.open_file(root, ASSETS) as fh:
-                raw = fh.read(64 << 20)
+                size = os.fstat(fh.fileno()).st_size
+                if size > MAX_LOG:
+                    fh.seek(size - MAX_LOG)  # the newest records matter most
+                raw = fh.read(MAX_LOG)
         except ProjectsError as exc:
             if exc.status == 404:
                 return {}
@@ -148,11 +185,8 @@ class Files:
                 r = loads_strict(line)
             except ValueError:
                 continue
-            if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("path"), str):
-                try:
-                    fs.split_rel(r["path"])
-                except ProjectsError:
-                    continue
+            r = clean_record(r)
+            if r:
                 recs[r["id"]] = r
         return recs
 
@@ -299,6 +333,8 @@ class Files:
         owner, parts = self.store.resolve(p, path)
         if owner.id != p.id:
             raise forbidden("That file belongs to another project")
+        if parts[0] in (mf.SUBPROJECTS, mf.WORKFLOWS) or parts == [mf.BRIEF]:
+            raise forbidden(f"'{parts[0]}' cannot be recorded as a generated file")
         for k in ("sources",):
             if not isinstance(body.get(k, []), list):
                 raise invalid(f"{k} must be a list")
@@ -314,7 +350,10 @@ class Files:
 
     # ---------- writing ----------
     def check_space(self, p, need=0):
-        st = os.statvfs(p.root)
+        try:
+            st = os.statvfs(p.root)
+        except OSError as exc:
+            raise fs.os_error(exc, p.name) from None
         if st.f_bavail * st.f_frsize - need < self.cfg.limits.min_free_bytes:
             raise ProjectsError(507, "There is not enough free disk space")
 
@@ -393,6 +432,7 @@ class Files:
         owner, parts = (self.store.resolve(p, path) if path else (p, []))
         recs = {r["path"]: r for r in self._load(owner.root).values()}
         entries = [self._entry(p, owner, [*parts, n], st, recs) for n, st in fs.listdir(owner.root, parts)]
+        entries = [e for e in entries if e["path"]]
         entries.sort(key=lambda e: (e["type"] != "folder", e["name"].lower()))
         out = {"path": path, "entries": entries[:5000], "truncated": len(entries) > 5000, "shared": []}
         if not path:
@@ -406,7 +446,8 @@ class Files:
         recs = {r["path"]: r for r in self._load(p.root).values()}
         files = [(parts, st) for parts, st in self._own_files(p) if parts[0] not in (mf.WORKFLOWS, mf.BRIEF)]
         files.sort(key=lambda x: x[1].st_mtime, reverse=True)
-        return {"files": [self._entry(p, p, parts, st, recs) for parts, st in files[:limit]]}
+        out = [self._entry(p, p, parts, st, recs) for parts, st in files[:limit]]
+        return {"files": [e for e in out if e["path"]]}
 
     def open(self, pid, ref):
         p = self.store.get(pid)
@@ -440,6 +481,7 @@ class Files:
         roots, excl = self.store.scope(p)
         hits = []
         budget = 8 << 20
+        query = " ".join(terms(query)[:20])
         for root in roots:
             owner = next((a for a in p.chain() if fs.within(root, a.root) and (root == a.root or
                           root == os.path.join(a.root, mf.SHARED))), None)
@@ -451,7 +493,10 @@ class Files:
                 ab = os.path.join(owner.root, *parts)
                 if any(fs.within(ab, e) for e in excl):
                     continue
-                o, oparts = self.store.resolve(owner, "/".join(parts))
+                try:
+                    o, oparts = self.store.resolve(owner, "/".join(parts))
+                except ProjectsError:
+                    continue
                 if oparts[0] == mf.WORKFLOWS or oparts == [mf.BRIEF]:
                     continue
                 if o.id not in cache:

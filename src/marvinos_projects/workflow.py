@@ -119,23 +119,33 @@ def apply_filter(v, f):
     return v
 
 
-def evaluate(v, lookup):
+MAX_EXPANDED = 4_000_000
+
+
+def evaluate(v, lookup, budget=None):
     """Replace references. lookup(path) -> value."""
+    budget = [MAX_EXPANDED] if budget is None else budget
+
+    def spend(x):
+        budget[0] -= len(x) if isinstance(x, str) else len(json.dumps(x, default=str))
+        if budget[0] < 0:
+            raise RefError("The filled-in values are too large")
+        return x
     if isinstance(v, list):
-        return [evaluate(x, lookup) for x in v]
+        return [evaluate(x, lookup, budget) for x in v]
     if isinstance(v, dict):
-        return {k: evaluate(x, lookup) for k, x in v.items()}
+        return {k: evaluate(x, lookup, budget) for k, x in v.items()}
     if not isinstance(v, str):
         return v
     w = whole_ref(v)
     if w:
-        return copy.deepcopy(apply_filter(lookup(w[0]), w[1]))
+        return copy.deepcopy(spend(apply_filter(lookup(w[0]), w[1])))
 
     def sub(m):
         if m.group(1) is None:
             return "${"
         path, f = parse_ref(m.group(1))
-        return as_text(apply_filter(lookup(path), f))
+        return spend(as_text(apply_filter(lookup(path), f)))
     return REF.sub(sub, v)
 
 
@@ -160,7 +170,7 @@ def condition(op, a, b=None):
             return None
         try:
             return float(x)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
     if op == "empty":
         return truthy_empty(a)
@@ -229,10 +239,18 @@ def bind_inputs(wf, given, store=None, p=None):
 
 
 # ---------- structure ----------
+# MIGRATIONS[n] upgrades a version n definition to n + 1.
+MIGRATIONS = {0: lambda wf: {"version": 1, **{k: v for k, v in wf.items() if k != "version"}}}
+
+
 def migrate(wf):
     """Upgrade older definitions. Version 0 drafts had no version field."""
-    if isinstance(wf, dict) and "version" not in wf and "steps" in wf:
-        wf = {"version": 1, **wf}
+    if not isinstance(wf, dict) or "steps" not in wf:
+        return wf
+    v = wf.get("version", 0)
+    while isinstance(v, int) and not isinstance(v, bool) and v < VERSION and v in MIGRATIONS:
+        wf = MIGRATIONS[v](wf)
+        v = wf["version"]
     return wf
 
 
@@ -366,7 +384,22 @@ def review_is_file(st, typer):
     return "file" in output_of(st, BUILTINS["review"], typer)["properties"]
 
 
-FIXED_PARAMS = {"filename", "voice"}
+FIXED_PARAMS = {"filename", "voice", "formula"}
+
+
+def _structured(s, depth=0):
+    """True when a composite value holds files or fixed choices that must be spelled out."""
+    if not isinstance(s, dict) or depth > 20:
+        return False
+    for b in schema.branches(s):
+        if depth and (b.get("format") == "project-file" or "enum" in b or "const" in b):
+            return True
+        props = b.get("properties") or {}
+        if any(k in FIXED_PARAMS or _structured(x, depth + 1) for k, x in props.items()):
+            return True
+        if _structured(b.get("items"), depth + 1):
+            return True
+    return False
 
 
 def all_actions(reg):
@@ -517,6 +550,8 @@ def validate(wf, reg, *, store=None, p=None, inputs=None, strict=True, limits=No
                     elif _is_filelist(s):
                         if not (w and _is_filelist(src)):
                             errors.append(schema.err(where, "must refer to a list of files"))
+                    elif _structured(s):
+                        errors.append(schema.err(where, "write this out and use references for the fields inside it"))
                     elif s1.get("type") == "array" and not (w and src.get("type") in ("array", None)):
                         errors.append(schema.err(where, "must refer to a list"))
                     elif s1.get("type") in ("integer", "number", "boolean", "object") and not w:
@@ -710,6 +745,8 @@ class Workflows:
             raise ProjectsError(413, "That workflow is too large")
         name = wf["id"] + ".json"
         if exact:
+            if len(self._names(p.root, [mf.WORKFLOWS])) >= 500:
+                raise conflict("This project has too many workflows")
             fs.publish(p.root, [mf.WORKFLOWS], name, data, exact=True)
         else:
             fs.replace(p.root, [mf.WORKFLOWS, name], data)
@@ -805,7 +842,7 @@ class Workflows:
 
     def lib_list(self):
         out = []
-        for wid in [*self.builtin, *self._names(self._libroot(), [])]:
+        for wid in [*self.builtin, *self._names(self._libroot(), [])[:500]]:
             try:
                 out.append(self.summary(self.lib_get(wid)))
             except ProjectsError:
@@ -817,7 +854,12 @@ class Workflows:
             raise conflict("Built-in templates cannot be changed. Save a copy under another id")
         wf = self._prepare(strip_triggers(wf) if imported else wf, None, wid)
         data = dumps(wf, True)
+        if len(data.encode()) > MAX_FILE:
+            raise ProjectsError(413, "That workflow is too large")
         with self.store.lock:
+            names = self._names(self._libroot(), [])
+            if wid not in names and len(names) >= 500:
+                raise conflict("The library has too many templates")
             if imported:
                 fs.publish(self._libroot(), [], wid + ".json", data, exact=True, mode=0o600)
             else:

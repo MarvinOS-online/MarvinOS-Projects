@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -20,7 +21,10 @@ def now() -> str:
 def iso(ts: float | None) -> str | None:
     if ts is None:
         return None
-    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return "1970-01-01T00:00:00Z"
 
 
 def new_id(prefix: str, nbytes: int = 8) -> str:
@@ -28,9 +32,16 @@ def new_id(prefix: str, nbytes: int = 8) -> str:
 
 
 def dumps(obj, pretty: bool = False) -> str:
-    if pretty:
-        return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    def enc(ascii_only):
+        if pretty:
+            return json.dumps(obj, indent=2, ensure_ascii=ascii_only) + "\n"
+        return json.dumps(obj, ensure_ascii=ascii_only, separators=(",", ":"))
+    s = enc(False)
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:
+        return enc(True)  # lone surrogates from a backend
+    return s
 
 
 def digest(obj) -> str:
@@ -40,14 +51,43 @@ def digest(obj) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+MAX_NESTING = 64
+_SURROGATE = re.compile(r"\\u[dD][89a-fA-F]")
+
+
 def loads_strict(raw):
-    """Parse JSON, refusing NaN and absurd nesting."""
+    """Parse JSON, refusing NaN, infinite numbers, broken text, and deep nesting."""
     def bad(c):
         raise ValueError(f"{c} is not allowed")
+
+    def num(c):
+        f = float(c)
+        if not math.isfinite(f):
+            raise ValueError("number out of range")
+        return f
     try:
-        return json.loads(raw, parse_constant=bad)
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode("utf-8")
+        obj = json.loads(raw, parse_constant=bad, parse_float=num)
     except RecursionError:
         raise ValueError("JSON is nested too deeply") from None
+    check_text = _SURROGATE.search(raw) is not None
+    stack = [(obj, 0)]
+    while stack:
+        v, d = stack.pop()
+        if d > MAX_NESTING:
+            raise ValueError("JSON is nested too deeply")
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if check_text:
+                    k.encode("utf-8")
+                if isinstance(x, (dict, list)) or (check_text and isinstance(x, str)):
+                    stack.append((x, d + 1))
+        elif isinstance(v, list):
+            stack += [(x, d + 1) for x in v if isinstance(x, (dict, list)) or (check_text and isinstance(x, str))]
+        elif check_text and isinstance(v, str):
+            v.encode("utf-8")
+    return obj
 
 
 def slug(text: str, fallback: str = "file", limit: int = 60) -> str:
@@ -108,7 +148,7 @@ def get_int(body, key, default=None, lo=None, hi=None):
     val = body.get(key, default)
     if val is None:
         return default
-    if isinstance(val, str) and re.fullmatch(r"-?\d{1,12}", val):
+    if isinstance(val, str) and re.fullmatch(r"-?[0-9]{1,12}", val):
         val = int(val)
     if isinstance(val, bool) or not isinstance(val, int):
         raise invalid(f"{key} must be a whole number")

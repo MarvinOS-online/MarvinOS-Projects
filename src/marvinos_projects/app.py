@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import threading
 
 from . import API_VERSION, CONTRACT_VERSION, __version__, manifest as mf
 from .actions import Executor
@@ -12,13 +13,28 @@ from .adapters import Selector
 from .db import DB
 from .drafts import Drafts
 from . import workflow as W
-from .errors import forbidden, invalid
-from .files import Files, content_type
+from .errors import ProjectsError, forbidden, invalid
+from .files import Files, content_type, is_generated
 from .runner import Runner
 from .server import Reply, Router, file_reply
 from .store import Store
 from .triggers import Triggers
 from .util import check_fields as F, get_bool, get_dict, get_int, get_str
+
+
+# The only changes File API may make on behalf of Chat.
+CHAT_MAY = {
+    ("PUT", "/projects/active"), ("POST", "/projects/items"),
+    ("POST", "/projects/items/{pid}/runs"), ("POST", "/projects/runs/{rid}/cancel"),
+    ("POST", "/projects/runs/{rid}/review"), ("POST", "/projects/items/{pid}/save"),
+    ("POST", "/projects/items/{pid}/assets"), ("POST", "/projects/items/{pid}/brief/decisions"),
+    ("POST", "/projects/items/{pid}/workflows/validate"),
+}
+
+
+def guard(req, pattern):
+    if req.method != "GET" and req.from_chat and (req.method, pattern) not in CHAT_MAY:
+        raise forbidden("Do this in MarvinOS Projects")
 
 
 def flag(q, k):
@@ -40,7 +56,10 @@ class App:
         self.triggers = Triggers(self.store, self.files, self.workflows, self.runner)
         self.runner.on_change.append(lambda r: self.mark_pending())
         self.triggers.on_change.append(self.mark_pending)
+        self.files.on_asset.append(self._index_later)
+        self.polls = threading.BoundedSemaphore(40)
         self.router = Router()
+        self.router.guard = guard
         self._routes()
         self._workflow_routes()
         self._automation_routes()
@@ -55,6 +74,21 @@ class App:
                 os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
             elif not want and os.path.exists(path):
                 os.unlink(path)
+
+    def _index_later(self, p, rec):
+        """Ask File API to index files that arrived outside a workflow. Workflows do this themselves."""
+        if rec.get("origin") == "workflow":
+            return
+        params = rec.get("params") or {}
+        text = "\n".join(x for x in (rec.get("prompt"), params.get("lyrics")) if isinstance(x, str) and x)
+        item = {"path": os.path.join(p.root, rec["path"]), "text": text[:8000], "generated": is_generated(rec)}
+
+        def send():
+            with contextlib.suppress(Exception):
+                ad = self.selector.get()
+                if "indexing" in ad.features:
+                    ad.index(p.id, [item])
+        threading.Thread(target=send, daemon=True).start()
 
     def busy(self):
         return self.runner.busy() or self.drafts.busy() or self.triggers.armed()
@@ -90,7 +124,15 @@ class App:
         @R("GET", "/projects/events")
         def events(req):
             after = get_int(req.query, "after", None, 0, 2**62)
-            return self.db.events(after, get_int(req.query, "wait", 0, 0, 60))
+            wait = get_int(req.query, "wait", 0, 0, 60)
+            if not wait:
+                return self.db.events(after, 0)
+            if not self.polls.acquire(blocking=False):
+                raise ProjectsError(429, "Too many listeners are waiting for changes")
+            try:
+                return self.db.events(after, wait)
+            finally:
+                self.polls.release()
 
         # projects
         @R("GET", "/projects/items")
@@ -100,6 +142,8 @@ class App:
         @R("POST", "/projects/items")
         def create(req):
             b = F(req.body, ("name", "description", "brief", "parent_id", "template", "settings", "activate"), ("name",))
+            if req.from_chat and (b.get("brief") or b.get("settings")):
+                raise forbidden("Set the brief and settings in MarvinOS Projects")
             p = st.create(get_str(b, "name", required=True, maxlen=200), get_str(b, "description", "", maxlen=2000),
                           get_str(b, "brief", None, maxlen=self.cfg.limits.max_brief_file, strip=False),
                           get_str(b, "parent_id"), get_str(b, "template", "blank"), get_dict(b, "settings"),
@@ -364,7 +408,7 @@ class App:
         def start(req, pid):
             b = F(req.body, ("workflow_id", "inputs", "origin", "web_confirmed", "consent"), ("workflow_id",))
             origin = get_str(b, "origin", "manual")
-            if req.peer_uid == 0 and req.headers.get("x-marvinos-projects-client") == "chat":
+            if req.from_chat:
                 origin = "chat"
             if origin not in ("manual", "chat", "cli"):
                 raise invalid("origin must be manual, chat, or cli")
@@ -397,10 +441,6 @@ class App:
         dr, tr = self.drafts, self.triggers
         P = "/projects/items/{pid}"
 
-        def by_user(req):
-            if req.peer_uid == 0 and req.headers.get("x-marvinos-projects-client") == "chat":
-                raise forbidden("Do this in MarvinOS Projects")
-
         @R("GET", "/projects/drafts")
         def dlist(req):
             out = dr.list(req.query.get("project_id"))
@@ -420,7 +460,6 @@ class App:
 
         @R("POST", "/projects/drafts/{did}/approve")
         def dok(req, did):
-            by_user(req)
             b = F(req.body, ("workflow",))
             return Reply(dr.approve(did, get_dict(b, "workflow") or None), 201)
 
@@ -434,7 +473,6 @@ class App:
 
         @R("POST", P + "/triggers")
         def tnew(req, pid):
-            by_user(req)
             return Reply(tr.create(pid, req.body), 201)
 
         @R("GET", "/projects/triggers/{tid}")
@@ -443,7 +481,6 @@ class App:
 
         @R("PATCH", "/projects/triggers/{tid}")
         def tset(req, tid):
-            by_user(req)
             return tr.update(tid, req.body)
 
         @R("DELETE", "/projects/triggers/{tid}")

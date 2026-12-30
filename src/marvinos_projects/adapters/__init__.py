@@ -45,7 +45,8 @@ def detect(cfg, store, files) -> Adapter:
         try:
             caps = api.get("/projects/capabilities", timeout=10)
             if caps.get("contract_version") == CONTRACT_VERSION:
-                features = {f for f in caps.get("features") or [] if isinstance(f, str)}
+                offered = caps.get("features")
+                features = {f for f in offered if isinstance(f, str)} if isinstance(offered, list) else set()
         except BackendError:
             pass
         if "actions" not in features and cfg.adapter == "native":

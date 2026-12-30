@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+# Runs in this process so that systemd socket activation sees the right pid.
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/lib/marvinos-projects")
+from marvinos_projects.cli import main  # noqa: E402
+
+sys.exit(main())

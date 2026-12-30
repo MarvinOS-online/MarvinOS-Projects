@@ -87,6 +87,11 @@ class FileAPIAdapter(Adapter):
                              for m in v.get("voices") or [] if isinstance(m, dict) and m.get("available", True)][:300]
         return out
 
+    def index(self, project_id, files):
+        if "indexing" in self.features and files:
+            with contextlib.suppress(BackendError):
+                self.api.post("/actions/index", {"project_id": project_id, "files": files}, timeout=15)
+
     def open_chat(self, context):
         if "chat" in self.features:
             return self.api.post("/chat/launch", {"project_id": context["id"]}, timeout=20)

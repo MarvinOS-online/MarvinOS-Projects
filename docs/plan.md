@@ -62,6 +62,7 @@ MarvinOS Projects decides what happens and where results go. AIFS carries it out
 7. **Web policy.** Order of strictness is `allow` < `ask` < `never`. The
    default is `ask`. A child may tighten the policy and may not loosen it. A
    looser value found in a manifest, for example after a move, is clamped.
+   Moving a project never loosens its effective policy.
 8. **Search scope.** `project` (own files, descendants, ancestors' `Shared/`),
    `own` (only files owned by this project), or `everywhere`. A child may not
    widen to `everywhere` unless its parent allows that.
@@ -103,6 +104,19 @@ MarvinOS Projects decides what happens and where results go. AIFS carries it out
     survives folders being created or renamed. A trigger is tied to the hash
     of the workflow it was turned on for and turns itself off when that
     changes. Missed schedules are skipped by default.
+21. **Chat gets an allowlist.** Calls File API marks as coming from Chat may
+    make only the changes the contract gives Chat. Moving, trashing,
+    settings, briefs, workflow approval, and triggers stay with the user in
+    Projects.
+22. **Workflows stay inside the project.** `search_scope: "everywhere"`
+    widens Chat only, because workflow steps accept only project files.
+23. **Packaging without scripts.** The user units are enabled by static
+    links in the package. With no maintainer scripts, removal cannot touch
+    user data. A running service picks up an upgrade when it next starts.
+24. **Migrations keep a copy.** Older manifests, workflow files, and the
+    state database are upgraded one version at a time. The original manifest
+    and database are kept beside the new ones. Data from a newer version is
+    refused and left alone.
 
 ### Interface evaluation
 
@@ -115,7 +129,8 @@ HTML, CSS, and JavaScript with no build step and no CDN.
   Unix socket. No TCP port is opened and the page never sees a token.
 - The host supports WebKitGTK 6.0 with GTK 4 and WebKit2GTK 4.1 with GTK 3.
   `marvinos-desktop` does not depend on WebKitGTK, so it is a recommended
-  dependency. Headless hosts do not need it.
+  dependency. Headless hosts do not need it. The package prefers 4.1, the
+  version the host was tested with.
 - In the browser, the Web Console serves the same files and the page calls
   `/api/file-api/projects/...`.
 
@@ -166,6 +181,7 @@ ones. A torn last line is ignored. Fields: `id`, `path`, `sha256`, `size`,
 | `locations.json` | Folders outside `~/Projects` that hold adopted projects |
 | `pending` | Marker that makes the service start at login |
 | `service.lock` | Keeps one service per user |
+| `service.log` | Log when the service was started without systemd |
 
 ### Workflow run
 
@@ -187,6 +203,7 @@ stores timestamped lines. `jobs` is the interim adapter's journal.
 | Runaway disk or time use | Limits on steps, loops, run time, and bytes written |
 | Cross-site requests through the Web Console | Custom header required on every change |
 | Headless service and desktop service both start | Exclusive lock in the state folder |
+| Hand-edited or hostile project folders | Manifests and asset records are validated on read; see `security.md` |
 
 ## Phases and acceptance criteria
 

@@ -154,6 +154,10 @@ def _mark_paths(s):
         props = s.get("properties")
         if isinstance(props, dict) and isinstance(props.get("path"), dict):
             props["path"] = {**props["path"], "format": "project-file", "title": "File"}
+            for key in ("anyOf", "oneOf"):
+                for b in props["path"].get(key) or []:
+                    if isinstance(b, dict) and b.get("type") != "null":
+                        b["format"] = "project-file"
         for v in s.values():
             _mark_paths(v)
     elif isinstance(s, list):
@@ -165,10 +169,11 @@ def _mark_paths(s):
 def office_action(raw: dict) -> dict | None:
     """Convert one Office action description into a registry entry."""
     name = raw.get("name")
-    if name not in OFFICE or not isinstance(raw.get("input_schema"), dict):
+    if not isinstance(name, str) or name not in OFFICE or not isinstance(raw.get("input_schema"), dict) \
+            or not isinstance(raw["input_schema"].get("properties"), dict):
         return None
     inp = _mark_paths(copy.deepcopy(raw["input_schema"]))
-    for k in ("output_dir", "inline", "output_name"):
+    for k in ("output_dir", "inline", "output_name", "output_path"):
         inp.get("properties", {}).pop(k, None)
     inp["additionalProperties"] = False
     inspect = name == "inspect_document"
@@ -183,11 +188,12 @@ def office_action(raw: dict) -> dict | None:
 def merge(entry: dict) -> dict | None:
     """Accept a registry entry, keeping local safety properties."""
     aid = entry.get("id") if isinstance(entry, dict) else None
-    if aid not in ALLOWED:
+    if not isinstance(aid, str) or aid not in ALLOWED:
         return None
     if aid in ACTIONS:
         a = copy.deepcopy(ACTIONS[aid])
-        offered = (entry.get("input_schema") or {}).get("properties")
+        given = entry.get("input_schema")
+        offered = given.get("properties") if isinstance(given, dict) else None
         if isinstance(offered, dict):
             props = a["input_schema"]["properties"]
             for k in list(props):

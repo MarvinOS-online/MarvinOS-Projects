@@ -59,7 +59,10 @@ class Project:
 
 
 def _inode(path):
-    st = os.stat(path)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ""
     return f"{st.st_dev}:{st.st_ino}"
 
 
@@ -135,6 +138,9 @@ class Store:
         rel = os.path.relpath(path, self.cfg.home).split("/")
         if rel[0] in RESERVED_TOP:
             raise forbidden(f"~/{rel[0]} is reserved for applications")
+        state = os.path.realpath(self.cfg.state_dir)
+        if fs.within(state, path) or fs.within(path, state):
+            raise forbidden("That folder holds MarvinOS Projects' own data")
         if path == self.cfg.projects_dir:
             raise forbidden("The Projects folder itself cannot be a project")
 
@@ -562,8 +568,13 @@ class Store:
                     raise invalid("Choose a parent project to move inside another project")
             else:
                 dest = self._base()
+            before = self.settings(p)["web_policy"]
             p = self._relocate(p, dest, os.path.basename(p.root))
-            self._save(p)
+            if self._loosens("web_policy", self.settings(p)["web_policy"], before):
+                # Moving never loosens web access by itself.
+                self._save(p, settings={**p.m["settings"], "web_policy": before})
+            else:
+                self._save(p)
             return p
 
     def archive(self, pid) -> Project:

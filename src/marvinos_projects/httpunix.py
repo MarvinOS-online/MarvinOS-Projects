@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import socket
 from urllib.parse import urlencode
 
@@ -29,7 +30,7 @@ class UnixConnection(http.client.HTTPConnection):
 def error_detail(raw: bytes) -> str:
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return raw.decode("utf-8", "replace")[:400].strip() or "Request failed"
     if isinstance(data, dict):
         d = data.get("detail") or data.get("error") or data.get("message") or "Request failed"
@@ -51,7 +52,7 @@ class Response:
             return {}
         try:
             return json.loads(self.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise BackendError(502, "The service returned an unreadable reply") from None
 
 
@@ -99,7 +100,7 @@ class FileAPI:
         try:
             with open(self.token_file, encoding="utf-8") as fh:
                 token = "".join(fh.read(4096).split())
-        except OSError:
+        except (OSError, ValueError):
             raise BackendError(503, "This account cannot reach MarvinOS File API. Log in to the desktop once, "
                                     "or ask an administrator for access") from None
         return {"x-marvinos-token": token}
@@ -113,8 +114,10 @@ class FileAPI:
             except ValueError:
                 try:
                     retry = float(json.loads(resp.body).get("retry_after"))
-                except (ValueError, TypeError, AttributeError):
+                except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                     pass
+            if retry is not None and not (math.isfinite(retry) and retry >= 0):
+                retry = None
             raise BackendError(resp.status, error_detail(resp.body), retry_after=retry)
         return resp
 

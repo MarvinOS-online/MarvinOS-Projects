@@ -9,7 +9,7 @@ from .errors import ProjectsError, invalid
 from .util import dumps, loads_strict, new_id, now
 
 VERSION = 2
-ID_RE = re.compile(r"^p_[0-9a-f]{16}$")
+ID_RE = re.compile(r"^p_[0-9a-f]{16}\Z")
 MANIFEST = [fs.META, "project.json"]
 
 CATEGORIES = {"documents": "Documents", "images": "Images", "audio": "Audio", "video": "Video",
@@ -45,7 +45,7 @@ def check_setting(key, val):
         if isinstance(val, bool) or not isinstance(val, int) or not 5 <= val <= 60:
             raise invalid("music_duration must be between 5 and 60 seconds")
     elif key == "image_size":
-        m = re.fullmatch(r"(\d{3,4})x(\d{3,4})", val) if isinstance(val, str) else None
+        m = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})", val) if isinstance(val, str) else None
         if not m or not all(256 <= int(v) <= 2048 for v in m.groups()):
             raise invalid("image_size must look like 1024x1024, with sides from 256 to 2048")
     else:
@@ -77,7 +77,7 @@ def new(name, description="", parent_id=None, template="blank", settings=None) -
 def _v1_to_v2(m):
     # Version 1 kept a flat "web" flag and a "status" string.
     m = dict(m)
-    settings = dict(m.get("settings") or {})
+    settings = dict(m["settings"]) if isinstance(m.get("settings"), dict) else {}
     web = m.pop("web", None)
     if isinstance(web, bool):
         settings.setdefault("web_policy", "allow" if web else "never")
@@ -129,7 +129,10 @@ def parse(raw: bytes) -> tuple[dict, bool]:
     m["description"] = m["description"][:2000]
     for k in ("archived", "removed"):
         m[k] = m.get(k) is True
-    if isinstance(m.get("revision"), bool) or not isinstance(m.get("revision"), int):
+    for k in ("created_at", "updated_at", "template"):
+        m[k] = m[k][:64]
+    if isinstance(m.get("revision"), bool) or not isinstance(m.get("revision"), int) \
+            or not 0 <= m["revision"] < 2**53:
         m["revision"] = 1
     if not isinstance(m.get("parent_id"), str):
         m["parent_id"] = None
@@ -163,7 +166,8 @@ def read(root) -> dict:
     m, migrated = parse(raw)
     if migrated:
         try:
-            fs.publish(root, [fs.META], "project.v1.json", raw, exact=True)
+            old = loads_strict(raw.decode("utf-8"))["schema_version"]
+            fs.publish(root, [fs.META], f"project.v{old}.json", raw, exact=True)
         except ProjectsError:
             pass
         try:

@@ -45,6 +45,12 @@ only. Never edit, build, test, or commit anything else in sibling repos.
 ## Build and test
 
 ```bash
-./test.sh
-./build.sh
+./test.sh                      # default suite, no GPU or network
+./test.sh test_store           # one module
+./build.sh                     # dist/marvinos-projects_<version>_all.deb
+python3 devfake/devserver.py   # interface with a fake File API
+MARVINOS_PROJECTS_LIVE=1 python3 tests/live_smoke.py   # opt-in, real File API
 ```
+
+Changing a stored format needs a migration: `MIGRATIONS` in `manifest.py`,
+`workflow.py`, and `db.py`. `docs/security.md` records the security review.

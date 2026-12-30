@@ -30,6 +30,11 @@ class Request:
     def via(self):
         return self.headers.get("x-marvinos-projects-via", "local") if self.peer_uid == 0 else "local"
 
+    @property
+    def from_chat(self):
+        """True when File API says it is calling on behalf of Chat."""
+        return self.peer_uid == 0 and self.headers.get("x-marvinos-projects-client") == "chat"
+
 
 class Reply:
     def __init__(self, data=None, status=200, headers=None, raw=None, file=None, length=0):
@@ -39,6 +44,8 @@ class Reply:
             if raw is None:
                 raw = dumps(data if data is not None else {}).encode("utf-8", "replace")
                 self.headers.setdefault("Content-Type", "application/json")
+                self.headers.setdefault("X-Content-Type-Options", "nosniff")
+                self.headers.setdefault("Cache-Control", "no-store")
             self.raw = raw
             self.length = len(raw)
         else:
@@ -55,7 +62,7 @@ def file_reply(fh, name, mime, inline, range_header=None, limit=None):
                "Cross-Origin-Resource-Policy": "same-origin",
                "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(name)}"}
     start, end, status = 0, size - 1, 200
-    m = re.fullmatch(r"bytes=(\d*)-(\d*)", (range_header or "").strip())
+    m = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", (range_header or "").strip())
     if m and (m.group(1) or m.group(2)):
         if m.group(1):
             start = int(m.group(1))
@@ -74,10 +81,11 @@ def file_reply(fh, name, mime, inline, range_header=None, limit=None):
 class Router:
     def __init__(self):
         self.routes = []
+        self.guard = None  # guard(request, pattern) may refuse a request
 
     def add(self, method, pattern, fn, *, limit=None):
-        rx = re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", pattern) + "$")
-        self.routes.append((method, rx, fn, limit))
+        rx = re.compile(re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", pattern))
+        self.routes.append((method, rx, fn, limit, pattern))
 
     def route(self, method, pattern, **kw):
         def deco(fn):
@@ -87,11 +95,16 @@ class Router:
 
     def match(self, method, path):
         found = False
-        for m, rx, fn, limit in self.routes:
-            hit = rx.match(path)
+        for m, rx, fn, limit, pattern in self.routes:
+            hit = rx.fullmatch(path)
             if hit:
                 found = True
                 if m == method:
+                    if self.guard:
+                        def guarded(req, _fn=fn, _pat=pattern, **kw):
+                            self.guard(req, _pat)
+                            return _fn(req, **kw)
+                        fn = guarded
                     return fn, {k: unquote(v) for k, v in hit.groupdict().items()}, limit
         if found:
             raise ProjectsError(405, "That method is not allowed here")
@@ -170,6 +183,7 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
         self._mu = threading.Lock()
         self.last = time.monotonic()
         self.slots = threading.BoundedSemaphore(64)
+        self.big = threading.BoundedSemaphore(3)
         if sock is None:
             d = os.path.dirname(path)
             os.makedirs(d, mode=0o700, exist_ok=True)
@@ -226,24 +240,39 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
         _, uid, _ = struct.unpack("3i", creds)
         if uid not in self.allowed:
             raise ProjectsError(403, "This service belongs to another user")
-        url = urlsplit(h.path)
-        if "%2f" in url.path.lower() or "/../" in url.path + "/":
+        try:
+            url = urlsplit(h.path)
+        except ValueError:
+            raise invalid("Invalid path") from None
+        low = url.path.lower()
+        if "%2f" in low or "%5c" in low or "%00" in low or "/../" in unquote(url.path) + "/":
             raise invalid("Invalid path")
         fn, args, limit = self.router.match(h.command, url.path)
         headers = {k.lower(): v for k, v in h.headers.items()}
         if "transfer-encoding" in headers:
             raise invalid("Chunked request bodies are not supported")
-        try:
-            n = int(headers.get("content-length") or 0)
-        except ValueError:
-            raise invalid("Invalid Content-Length") from None
-        if n < 0:
+        cl = (headers.get("content-length") or "0").strip()
+        if not re.fullmatch(r"[0-9]{1,15}", cl):
             raise invalid("Invalid Content-Length")
+        n = int(cl)
         if h.command != "GET" and self.require_header and headers.get("x-projects-request") != "1":
             raise ProjectsError(403, "Missing X-Projects-Request header")
         if n > (limit or self.max_body):
             raise ProjectsError(413, "The request is too large")
+        if n > self.max_body:
+            # Large uploads are held in memory, so only a few run at once.
+            if not self.big.acquire(timeout=30):
+                raise ProjectsError(429, "Too many uploads at once. Try again shortly")
+            try:
+                return self._run(h, fn, args, url, headers, uid, n)
+            finally:
+                self.big.release()
+        return self._run(h, fn, args, url, headers, uid, n)
+
+    def _run(self, h, fn, args, url, headers, uid, n):
         raw = h.rfile.read(n) if n else b""
+        if len(raw) < n:
+            raise invalid("The request body was cut short")
         ctype = headers.get("content-type", "").split(";")[0].strip().lower()
         body = {}
         if raw:
@@ -258,7 +287,10 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
                     raise invalid("The request body is not valid JSON") from None
                 if not isinstance(body, dict):
                     raise invalid("The request body must be a JSON object")
-        query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        try:
+            query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True, max_num_fields=50).items()}
+        except ValueError:
+            raise invalid("Too many query parameters") from None
         out = fn(Request(h.command, url.path, query, headers, body, uid), **args)
         return out if isinstance(out, Reply) else Reply(out)
 

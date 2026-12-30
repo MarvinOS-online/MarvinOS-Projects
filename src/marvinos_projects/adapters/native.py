@@ -142,8 +142,3 @@ class NativeAdapter(FileAPIAdapter):
         if batch and "batches" in self.features:
             with contextlib.suppress(BackendError):
                 self.api.post(f"/actions/batches/{quote(batch, safe='')}/end", {}, timeout=30)
-
-    def index(self, project_id, files):
-        if "indexing" in self.features and files:
-            with contextlib.suppress(BackendError):
-                self.api.post("/actions/index", {"project_id": project_id, "files": files}, timeout=15)

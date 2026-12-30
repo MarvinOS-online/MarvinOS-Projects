@@ -22,6 +22,9 @@ JSON file in the project's `Workflows/` folder, named `<id>.json`, and follows
 }
 ```
 
+Definitions without `version` are read as version 1. Definitions from a
+newer version are refused and left untouched.
+
 ## Inputs
 
 Types: `string`, `text`, `number`, `integer`, `boolean`, `file`, `list`.
@@ -84,6 +87,8 @@ documents and slides.
 - After a restart, runs continue. Finished work is reused. If it is unknown
   whether a step finished, the run is `interrupted` and waits for
   `resume ID retry` or `resume ID skip`.
+- A run may be active for four hours and write 2 GiB. Time spent waiting for
+  review does not count.
 - `retry ID` continues from the failed step. Files from an unfinished run are
   kept and marked as partial results.
 
@@ -95,8 +100,10 @@ documents and slides.
   unavailable, the step fails. Inputs supplied by Chat or a trigger are
   treated the same way.
 - File parameters accept only a fixed path, a file input, or a file produced
-  by an earlier step. Choices, file names, and voices must be fixed or come
-  from an input.
+  by an earlier step. Choices, file names, voices, and spreadsheet formulas
+  must be fixed or come from an input. Structured Office input that holds
+  files or choices is written out, with references in its fields.
+- Generated code is saved with a source or text extension.
 - With web access set to `ask`, web steps wait for approval. A web search
   built from an earlier step's output always waits for approval, unless web
   access was allowed when the run started.

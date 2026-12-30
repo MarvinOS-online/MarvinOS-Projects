@@ -29,10 +29,11 @@ class LiveSmoke(unittest.TestCase):
                      adapter="interim", notify=False, trigger_tick=0)
         cls.app = App(cfg)
         ad = cls.app.selector.get()
-        if ad.name != "interim":
-            raise unittest.SkipTest(getattr(ad, "reason", "File API unavailable"))
-        if ad.gpu_busy():
-            raise unittest.SkipTest(f"GPU is in use by {ad.gpu_busy()}")
+        why = getattr(ad, "reason", "File API unavailable") if ad.name != "interim" else \
+            (f"GPU is in use by {ad.gpu_busy()}" if ad.gpu_busy() else "")
+        if why:
+            cls.tearDownClass()
+            raise unittest.SkipTest(why)
         cls.p = cls.app.store.create("Smoke", brief="Answer in one short sentence.")
 
     @classmethod

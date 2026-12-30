@@ -1,0 +1,18 @@
+[Unit]
+Description=MarvinOS Projects service
+Requires=marvinos-projects.socket
+After=marvinos-projects.socket
+ConditionUser=!@system
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/marvinos-projects serve --socket %t/marvinos-projects/projects.sock
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=75
+TimeoutStopSec=45
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

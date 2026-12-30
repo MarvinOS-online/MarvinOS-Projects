@@ -1,0 +1,12 @@
+[Unit]
+Description=Resume MarvinOS Projects work after login
+ConditionUser=!@system
+ConditionPathExists=%h/.local/share/marvinos-projects/pending
+After=marvinos-projects.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user start --no-block marvinos-projects.service
+
+[Install]
+WantedBy=default.target

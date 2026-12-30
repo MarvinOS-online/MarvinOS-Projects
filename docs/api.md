@@ -36,11 +36,13 @@ Validation errors for workflows add `errors: [{"path": "steps[1].params.query", 
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid` | Bad input or unknown field |
+| 400 | `invalid` | Bad input, unknown field, or invalid JSON |
 | 403 | `forbidden` | Path not allowed, web policy, missing confirmation |
 | 404 | `not_found` | Unknown project, file, workflow, or run |
+| 405 | `method` | Method not allowed on that route |
 | 409 | `conflict` | Name taken, stale revision, wrong state, duplicate id |
 | 413 | `too_large` | Over a size limit |
+| 415 | `unsupported` | Body is not JSON |
 | 422 | `corrupt` | A manifest cannot be read |
 | 428 | `needs_confirmation` | The web policy or an action needs approval |
 | 429 | `busy` | Too many runs or GPU busy |
@@ -116,6 +118,9 @@ In `PATCH`, a setting value of `null` removes the override. A stale
 | `voice` | Voice id or `""` | `""` |
 
 `source` is the id of the project that set the value, or `"default"`.
+`everywhere` applies to Chat. Workflows always stay inside the project.
+Moving a project keeps its effective web policy when the new place would
+loosen it.
 
 ### Active project
 
@@ -279,14 +284,23 @@ otherwise). `deep_thinking: true` is the user's consent for that one draft.
 - Triggers are off unless `enabled` is true. Turning one on needs an approved
   workflow (428 otherwise).
 
-Drafts cannot be approved and triggers cannot be changed by calls File API
-marks as coming from Chat.
+## Calls from Chat
+
+When File API marks a call with `X-MarvinOS-Projects-Client: chat`, reads are
+allowed and changes are limited to: setting the active project, creating a
+project without a brief or settings, starting, cancelling, and reviewing runs,
+validating a workflow, saving text, recording assets, and adding a confirmed
+decision. Everything else returns 403. Runs started this way have origin
+`chat`.
 
 ## Limits
 
 | Limit | Value |
 |---|---|
-| JSON body | 2 MiB (upload 48 MiB) |
+| JSON body | 2 MiB (upload 48 MiB, three at a time), 64 levels deep |
+| Connections | 64 at once, of which 40 may wait on `/events` (429 beyond that) |
+| Projects | 2000 |
+| Workflows | 500 per project and 500 in the library, 512 KiB each |
 | Imported file | 2 GiB |
 | Served file | 512 MiB |
 | Brief file / effective brief | 100,000 / 4,000 characters |
@@ -294,7 +308,11 @@ marks as coming from Chat.
 | Steps per workflow | 40 |
 | `for_each` items | 20 |
 | Executed steps per run | 200 |
-| Active time per run | 4 hours |
+| Active time per run | 4 hours, and 1 hour per step |
+| Filled-in value of one parameter | 4,000,000 characters |
+| Text passed through the sanitizer | 12,000 characters per value |
+| Free disk space kept | 512 MiB |
+| Run history | The last 500 finished runs |
 | Waiting for the GPU | 1 hour per step |
 | Bytes written per run | 2 GiB |
 | Concurrent runs | 3, with 50 queued |

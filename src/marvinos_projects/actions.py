@@ -145,6 +145,10 @@ class Executor:
         errs = schema.validate(params, spec["input_schema"])
         if errs:
             raise invalid(schema.describe(errs), errors=errs)
+        if spec["id"] == "code.generate" and params.get("filename"):
+            e = os.path.splitext(params["filename"])[1].lstrip(".").lower()
+            if e and kind_of(params["filename"]) not in ("code", "text"):
+                raise invalid(f"'.{e}' is not a source code file type")
         self.to_abs(p, spec, params)
 
     def to_abs(self, p, spec, params):
@@ -234,10 +238,12 @@ class Executor:
                     "prompt": f.get("prompt") or params.get("prompt") or params.get("caption")
                     or params.get("query") or params.get("title") or "",
                     "model": f.get("model") or res.get("model") or "", "seed": f.get("seed"),
-                    "sources": sources, "web_sources": f.get("web_sources") or [],
+                    "sources": sources,
+                    "web_sources": [w for w in f["web_sources"] if isinstance(w, dict)]
+                    if isinstance(f.get("web_sources"), list) else [],
                     "run_id": o.get("run_id", ""), "step_id": o.get("step_id", ""),
                     "workflow_id": o.get("workflow_id", ""), "idempotency_key": job.key,
-                    "kind": f.get("kind") if isinstance(f.get("kind"), str) else kind_of(ref)}
+                    "kind": f["kind"][:30] if isinstance(f.get("kind"), str) else kind_of(ref)}
             if prior:
                 rec = dict(prior[0], params=params, sources=sources, action=spec["id"])
                 with self.store.lock:
@@ -268,17 +274,20 @@ class Executor:
                 v = v if isinstance(v, list) else []
                 if schema.is_file(s.get("items", {})):
                     v = [r for r in (back(x, k) for x in v) if r]
+                    v = v[:200]
                 elif k == "results":
                     rows = []
-                    for r in v:
+                    for r in v[:200]:
                         if isinstance(r, dict) and "file" in r:
                             r = dict(r, file=back(r["file"], k))
                             if not r["file"]:
                                 continue
                         rows.append(r)
                     v = rows
+                else:
+                    v = [x[:20000] if isinstance(x, str) else x for x in v[:500]]
             elif isinstance(v, str):
                 v = v[:100000]
             out[k] = v
         return {"output": out, "files": recorded, "model": res.get("model", ""),
-                "warnings": res.get("warnings") or []}
+                "warnings": [str(w)[:500] for w in (res.get("warnings") or [])[:20]]}

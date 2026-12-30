@@ -36,7 +36,7 @@ def split_rel(rel, *, allow_empty=False, allow_hidden=False) -> list[str]:
     for p in parts:
         if p == "..":
             raise forbidden("'..' is not allowed in paths")
-        if len(p.encode("utf-8", "surrogateescape")) > 255:
+        if len(p.encode("utf-8", "surrogatepass")) > 255:
             raise invalid("A file or folder name is too long")
         if p.startswith(".") and not allow_hidden:
             raise forbidden(f"Hidden files and folders such as '{p}' are off limits")
@@ -70,6 +70,13 @@ def open_dir(root: str, parts=(), create=False):
     except OSError as exc:
         raise os_error(exc, what) from None
     try:
+        # Roots are resolved paths. A difference means a parent folder was swapped for a link.
+        try:
+            real = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            real = root
+        if real != root and root.startswith("/") and os.path.normpath(root) == root:
+            raise forbidden(f"{what} is reached through a link, so it is off limits")
         for p in parts:
             try:
                 try:
@@ -141,7 +148,7 @@ def _write_tmp(dfd, source, mode, limit=None):
     try:
         with os.fdopen(fd, "wb") as out:
             if isinstance(source, str):
-                source = source.encode("utf-8")
+                source = source.encode("utf-8", "replace")
             chunks = [source] if isinstance(source, (bytes, bytearray)) else iter(lambda: source.read(1 << 20), b"")
             for chunk in chunks:
                 size += len(chunk)
@@ -223,7 +230,7 @@ def publish(root, folder, name, source, *, limit=None, mode=0o644, exact=False):
 def append_line(root, parts, line: str):
     with open_dir(root, parts[:-1]) as dfd:
         try:
-            fd = os.open(parts[-1], os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+            fd = os.open(parts[-1], os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                          0o644, dir_fd=dfd)
         except OSError as exc:
             raise os_error(exc, "/".join(parts)) from None
@@ -231,7 +238,9 @@ def append_line(root, parts, line: str):
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
                 raise forbidden("The asset record is not a regular file")
-            data = (line.rstrip("\n") + "\n").encode("utf-8")
+            if st.st_nlink > 1:
+                raise forbidden("The asset record is hard-linked to another file, so it is off limits")
+            data = (line.rstrip("\n") + "\n").encode("utf-8", "replace")
             if st.st_size and os.pread(fd, 1, st.st_size - 1) != b"\n":
                 data = b"\n" + data  # close off a torn line
             view = memoryview(data)
@@ -289,7 +298,7 @@ def safe_filename(name: str, fallback="file") -> str:
     """Reduce any text to one harmless, visible file name."""
     name = os.path.basename(str(name or "").replace("\\", "/"))
     name = "".join(c for c in name if c.isprintable() and c not in '/:*?"<>|')
-    name = " ".join(name.split()).strip(" .")
+    name = " ".join(name.split()).lstrip(" .~").strip(" .")
     stem, ext = os.path.splitext(name)
     if len(ext) > 12 or " " in ext:
         stem, ext = name, ""

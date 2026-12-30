@@ -68,8 +68,21 @@ class DB:
         if version > len(MIGRATIONS):
             self.conn.close()
             raise SystemExit("The MarvinOS Projects state was written by a newer version.")
+        if 0 < version < len(MIGRATIONS):
+            # Keep a copy so the previous release can still be used.
+            bak = f"{self.path}.v{version}"
+            os.close(os.open(bak, os.O_RDWR | os.O_CREAT, 0o600))
+            dst = sqlite3.connect(bak)
+            try:
+                self.conn.backup(dst)
+            finally:
+                dst.close()
         for i in range(version, len(MIGRATIONS)):
-            self.conn.executescript(f"BEGIN; {MIGRATIONS[i]} PRAGMA user_version={i + 1}; COMMIT;")
+            try:
+                self.conn.executescript(f"BEGIN; {MIGRATIONS[i]} PRAGMA user_version={i + 1}; COMMIT;")
+            except sqlite3.Error as exc:
+                self.conn.close()
+                raise SystemExit(f"Could not upgrade the MarvinOS Projects state: {exc}") from None
 
     def close(self):
         with self.cond:

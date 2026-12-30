@@ -454,7 +454,7 @@ MP.views.create = async (p) => {
 /* ---------- settings ---------- */
 const SETTINGS = {
   chat_model: ["Chat model", "The model Chat and writing steps use."],
-  search_scope: ["Search scope", "Which files search covers."],
+  search_scope: ["Search scope", "Which files search covers. Everywhere applies to Chat only."],
   web_policy: ["Web access", "Whether tools may search the web. Sub-projects can only be stricter."],
   generated_as_sources: ["Use generated files as sources", "Let answers draw on files that tools created."],
   image_size: ["Image size", "Width and height in pixels, such as 1024x1024."],

@@ -143,7 +143,7 @@ class InterimAdapter(FileAPIAdapter):
                 raise BackendError(429, f"The GPU is in use by {holder}", retry_after=5)
         if job.action.startswith("office."):
             return self._finish(job, self._office(job, ctl))
-        fn = getattr(self, "_" + job.action.replace(".", "_"), None)
+        fn = getattr(self, "_" + job.action.replace(".", "_"), None) if job.action in catalog.ACTIONS else None
         if fn is None:
             raise BackendError(503, NEEDS_UPDATE, retryable=False)
         external = job.action in SIDE_EFFECTS
@@ -267,8 +267,10 @@ class InterimAdapter(FileAPIAdapter):
                 warnings.append(f"Indexed search failed, so only file names and text were searched: {exc.detail}")
                 break
             for h in data.get("results") or []:
+                if not isinstance(h, dict):
+                    continue
                 add(str(h.get("host_path") or h.get("path") or ""), h.get("filename"),
-                    h.get("snippet") or h.get("summary"))
+                    str(h.get("snippet") or h.get("summary") or ""))
         for h in self.files.local_search(p, query, limit, gen_ok):
             add(h["path"], h["title"], h["snippet"])
         return hits[:limit], warnings
@@ -386,7 +388,9 @@ class InterimAdapter(FileAPIAdapter):
         pages, results = d.get("pages") or [], d.get("results") or []
         sections, sources = [], []
         budget = max(1500, self.cfg.limits.max_sanitize // max(1, len(pages)))
-        for i, pg in enumerate(pages):
+        for i, pg in enumerate(pages[:8]):
+            if not isinstance(pg, dict):
+                continue
             r = results[i] if i < len(results) and isinstance(results[i], dict) else {}
             text = str(pg.get("visible_text") or "").strip() or str(pg.get("markdown") or "").strip() \
                 or str(r.get("snippet") or "").strip()
@@ -450,7 +454,9 @@ class InterimAdapter(FileAPIAdapter):
         src = str(d.get("path") or "")
         if not src:
             raise BackendError(502, "The generator returned no file")
-        ext = ext_of(src) or ("png" if cat == "images" else "wav")
+        ext = ext_of(src)
+        if kind_of(src) != ("image" if cat == "images" else "audio"):
+            raise BackendError(502, "The generator returned an unexpected kind of file", retryable=False)
         name = self._name(job, "", ext) if job.output_name else os.path.basename(src)
         with self._open(src, 512 << 20) as fh:
             return self._save(job, cat, name, fh, ab, **meta)
@@ -558,8 +564,9 @@ def _office_result(d):
         raise BackendError(409, "The Office job was cancelled", retryable=False)
     if d.get("status") in ("queued", "running"):
         raise BackendError(504, "Office took too long")
-    e = d.get("error") or {}
-    raise BackendError(int(e.get("status") or 502), str(e.get("detail") or "Office failed"))
+    e = d.get("error") if isinstance(d.get("error"), dict) else {}
+    raise BackendError(e["status"] if isinstance(e.get("status"), int) else 502,
+                       str(e.get("detail") or "Office failed"))
 
 
 def inspect_text(r):

@@ -1,0 +1,12 @@
+[Unit]
+Description=MarvinOS Projects socket
+ConditionUser=!@system
+
+[Socket]
+ListenStream=%t/marvinos-projects/projects.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

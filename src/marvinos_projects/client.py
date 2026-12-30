@@ -52,7 +52,10 @@ class Client:
         env["MARVINOS_PROJECTS_SOCKET"] = self.sock
         env["MARVINOS_PROJECTS_STATE"] = self.cfg.state_dir
         os.makedirs(self.cfg.state_dir, mode=0o700, exist_ok=True)
-        logf = open(os.path.join(self.cfg.state_dir, "service.log"), "ab")
+        name = os.path.join(self.cfg.state_dir, "service.log")
+        if os.path.isfile(name) and os.path.getsize(name) > 5 << 20:
+            os.replace(name, name + ".1")
+        logf = os.fdopen(os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "ab")
         proc = subprocess.Popen([sys.executable, "-m", "marvinos_projects", "serve"], env=env, cwd="/",
                                 stdin=subprocess.DEVNULL, stdout=logf, stderr=logf, start_new_session=True)
         logf.close()
@@ -83,8 +86,10 @@ class Client:
     def call(self, method, path, body=None, /, **query):
         r = self.raw(method, "/projects" + path, body, query or None)
         data = r.json()
+        if not isinstance(data, dict):
+            raise ProjectsError(502, "The service sent an unexpected reply")
         if r.status >= 400:
-            extra = {k: v for k, v in data.items() if k not in ("detail", "code")}
+            extra = {k: v for k, v in data.items() if k not in ("detail", "code", "status", "self")}
             raise ProjectsError(r.status, data.get("detail", "Request failed"), code=data.get("code", ""), **extra)
         return data
 
